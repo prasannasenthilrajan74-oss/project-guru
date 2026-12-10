@@ -1,0 +1,22 @@
+[package]
+name = "bankintel-desktop"
+version = "1.0.0"
+description = "BankIntel Windows Desktop Shell (Tauri 2)"
+authors = ["BankIntel"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+keyring = "3"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

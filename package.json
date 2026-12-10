@@ -1,0 +1,17 @@
+{
+  "name": "bankintel-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BankIntel: AI-powered bank statement analysis SaaS platform",
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev:engine": ".venv\\Scripts\\python.exe services/python-engine/run_local.py",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "start:prod": ".venv\\Scripts\\python.exe services/python-engine/run_prod.py",
+    "build": "npm --workspace=apps/web run build",
+    "test:web": "npm --workspace=apps/web run typecheck",
+    "test:engine": ".venv\\Scripts\\python.exe -m pytest services/python-engine/tests --basetemp=services/python-engine/.pytest_tmp -v"
+  }
+}
