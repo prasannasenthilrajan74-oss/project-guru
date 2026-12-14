@@ -147,6 +147,17 @@ export type Company = {
   statements: number;
 };
 
+export type SupportedBank = {
+  profile_id: string;
+  bank_name: string;
+  version: string;
+  ifsc_prefix?: string | null;
+  parser_mode: string;
+  date_formats: string[];
+  columns: string[];
+  confidence_threshold: number;
+};
+
 export type ManagedUser = {
   id: string;
   email: string;

@@ -40,16 +40,26 @@ RE_DATE_LINE = re.compile(
 RE_AMOUNT = re.compile(r"^-?[\d,]+(?:\.\d{1,2})?(?:CR|DR)?$|^\([\d,]+(?:\.\d{1,2})?\)$|^[-–—]$", re.IGNORECASE)
 RE_ACCOUNT_NO = re.compile(r"(?:Account\s*(?:No|Number|#)?[:\s]+)([0-9X*\s-]{6,22})", re.IGNORECASE)
 RE_IFSC = re.compile(r"(?:IFSC(?:\s*Code)?[:\s]+)([A-Z]{4}0[A-Z0-9]{6})", re.IGNORECASE)
-RE_HOLDER = re.compile(r"(?<!Branch\s)(?:Account\s*Holder(?:'?s)?(?:\s*Name)?|Customer\s*Name|Account\s*Name|Name)[:\s]+([A-Za-z0-9 .,&'-]{3,60})", re.IGNORECASE)
-RE_BRANCH = re.compile(r"(?:Branch(?:\s*Name)?[:\s]+)([A-Za-z0-9 .,'-]{3,60})", re.IGNORECASE)
-RE_PERIOD = re.compile(r"(?:Statement\s*Period|Period|Searched\s*By)[:\s]+([A-Za-z0-9 /:-]{6,50})", re.IGNORECASE)
-RE_ACCT_TYPE = re.compile(r"(?:Account\s*Type|Product\s*Name)[:\s]+([A-Za-z0-9 /-]{3,40})", re.IGNORECASE)
+RE_HOLDER = re.compile(
+    r"(?<!Branch\s)(?<!Product\s)(?<!Scheme\s)(?<!Bank\s)(?:Account\s*Holder(?:'?s)?(?:\s*\(s\))?(?:\s*Name)?|Customer\s*Name|Account\s*Title|Account\s*Name)[:\s]+([A-Za-z0-9 .,&'/-]{3,80})",
+    re.IGNORECASE,
+)
+RE_BRANCH = re.compile(r"(?:(?:Account\s+)?Branch(?:\s*Name)?\s*[:\n]+\s*)(?!\(SOL\)|AUTOSWEEP)([A-Za-z0-9 .,'()&-]{3,60})", re.IGNORECASE)
+_RE_FROM_TO_PERIOD = re.compile(
+    r"From(?:\s*Date)?\s*[:\s]+\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3}\s+\d{4})\s+To(?:\s*Date)?\s*[:\s]+\s*(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3}\s+\d{4})",
+    re.IGNORECASE,
+)
+RE_PERIOD = re.compile(
+    r"(?:Statement\s*Period|Period)[:\s]+([A-Za-z0-9 /.:-]{6,50})",
+    re.IGNORECASE,
+)
+RE_ACCT_TYPE = re.compile(r"(?:Account\s*Type|Product\s*Name|Scheme)[:\s]+([A-Za-z0-9 /-]{3,40})", re.IGNORECASE)
 RE_OPENING = re.compile(
-    r"Opening\s*Balance\s*[:\-]?\s*(?:INR|Rs\.?|₹)?\s*(-?(?:[0-9]{1,3}(?:,[0-9]{2,3})*|[0-9]+)\.\d{2})",
+    r"Opening\s*Balance(?:\s*\([^)]*\))?(?:\s*[:\-]\s+|\s+)(?:INR|Rs\.?|₹)?\s*(-?(?:[0-9]{1,3}(?:,[0-9]{2,3})*|[0-9]+)\.\d{2})",
     re.IGNORECASE,
 )
 RE_CLOSING = re.compile(
-    r"Closing\s*Balance\s*[:\-]?\s*(?:INR|Rs\.?|₹)?\s*(-?(?:[0-9]{1,3}(?:,[0-9]{2,3})*|[0-9]+)\.\d{2})",
+    r"Closing\s*Balance(?:\s*\([^)]*\))?(?:\s*[:\-]\s+|\s+)(?:INR|Rs\.?|₹)?\s*(-?(?:[0-9]{1,3}(?:,[0-9]{2,3})*|[0-9]+)\.\d{2})",
     re.IGNORECASE,
 )
 
@@ -365,13 +375,17 @@ def _parse_tmb_word_pages(
 
 
 def _parse_canara_word_pages(
-    pages: list[list[tuple]], known_names: list[str]
+    pages: list[list[tuple]],
+    known_names: list[str],
+    opening_balance_paise: Optional[int] = None,
 ) -> list[ExtractedTransaction]:
-    """Parse Canara Bank positioned Txn Date/Description/Debit/Credit/Balance statements."""
+    """Parse Canara Bank positioned statements (both Retail/Classic and Corporate TRANS/WITHDRAWS/DEPOSIT)."""
     transactions: list[ExtractedTransaction] = []
     money_re = re.compile(r"^-?[\d,]+\.\d{2}(?:CR|DR)?$", re.IGNORECASE)
-    date_re = re.compile(r"^\d{2}-\d{2}-\d{4}$")
+    date_re = re.compile(r"^(?:\d{2}-\d{2}-\d{4}|\d{2}-[A-Za-z]{3}-\d{2,4})$")
     template: dict[str, float] = {}
+    corp_mode: bool = False
+    prev_bal: Optional[int] = opening_balance_paise
 
     for page_number, words in enumerate(pages, start=1):
         if not words:
@@ -404,17 +418,59 @@ def _parse_canara_word_pages(
                     "balance": col_mid("balance"),
                 }
                 centers["branch_x"] = col_mid("branch") if "branch" in normalized else centers["debit"] - 65.0
+                corp_mode = False
+                template = centers.copy()
+                header_line = line_key
+                break
+            if (
+                "trans" in normalized
+                and "withdraws" in normalized
+                and "deposit" in normalized
+                and "balance" in normalized
+            ):
+                def col_mid_corp(label: str) -> float:
+                    tok = next(w for w in line_words if str(w[4]).lower().strip(".:/") == label)
+                    return (float(tok[0]) + float(tok[2])) / 2
+
+                centers = {
+                    "txn_x": col_mid_corp("trans"),
+                    "val_x": col_mid_corp("value") if "value" in normalized else 77.0,
+                    "branch_x": col_mid_corp("branch") if "branch" in normalized else 131.0,
+                    "chq_x": next(
+                        ((float(w[0]) + float(w[2])) / 2 for w in line_words if "chq" in str(w[4]).lower()),
+                        190.0,
+                    ),
+                    "desc_x": col_mid_corp("description") if "description" in normalized else 266.0,
+                    "debit": col_mid_corp("withdraws"),
+                    "credit": col_mid_corp("deposit"),
+                    "balance": col_mid_corp("balance"),
+                }
+                corp_mode = True
                 template = centers.copy()
                 header_line = line_key
                 break
 
+        if header_line is None and template:
+            header_line = min((k for k, _ in ordered), default=-1) - 1
         if header_line is None or not all(k in centers for k in ("debit", "credit", "balance", "branch_x")):
             continue
 
-        date_limit = 90.0
-        desc_start = 240.0
-        desc_end = centers["branch_x"] - 15.0
-        money_min_x = centers["branch_x"] + 25.0
+        if corp_mode:
+            date_limit = centers["val_x"] - 10.0
+            val_end = centers["branch_x"] - 10.0
+            chq_start = centers["branch_x"] + 25.0
+            desc_start = min(centers["desc_x"] - 15.0, 255.0)
+            desc_end = centers["debit"] - 22.0
+            money_min_x = desc_end
+            footer_cutoff = 720.0
+        else:
+            date_limit = 90.0
+            val_end = 155.0
+            chq_start = 155.0
+            desc_start = 240.0
+            desc_end = centers["branch_x"] - 15.0
+            money_min_x = centers["branch_x"] + 25.0
+            footer_cutoff = 770.0
 
         date_rows: list[tuple[int, str, float]] = []
         for line_key, line_words in ordered:
@@ -428,7 +484,7 @@ def _parse_canara_word_pages(
                     date_rows.append((line_key, norm_date, float(date_word[1])))
 
         for row_idx, (line_key, txn_date, row_y) in enumerate(date_rows, start=1):
-            next_y = date_rows[row_idx][2] if row_idx < len(date_rows) else 800.0
+            next_y = date_rows[row_idx][2] if row_idx < len(date_rows) else footer_cutoff + 10.0
             amounts: dict[str, int] = {}
             description_words: list[tuple[int, float, str]] = []
             value_date_words: list[tuple[float, str]] = []
@@ -437,17 +493,20 @@ def _parse_canara_word_pages(
             for cont_key, line_words in ordered:
                 if cont_key < line_key - 1:
                     continue
+                line_text_u = " ".join(str(w[4]) for w in line_words).upper()
+                if any(stop in line_text_u for stop in ("UNLESS THE CONSTITUENT", "END OF STATEMENT", "COMPUTER OUTPUT")):
+                    break
                 for word in line_words:
                     y = float(word[1])
-                    if y < row_y - 4 or y >= next_y - 4 or y >= 770:
+                    if y < row_y - 4 or y >= next_y - 4 or y >= footer_cutoff:
                         continue
                     x0 = float(word[0])
                     x_mid = (x0 + float(word[2])) / 2
                     token = str(word[4]).strip()
 
-                    if abs(y - row_y) <= 8 and date_limit <= x0 < 155.0:
+                    if abs(y - row_y) <= 8 and date_limit <= x0 < val_end:
                         value_date_words.append((x0, token))
-                    elif abs(y - row_y) <= 8 and 155.0 <= x0 < desc_start and re.fullmatch(r"\d{4,16}", token):
+                    elif abs(y - row_y) <= 8 and chq_start <= x0 < desc_start and re.fullmatch(r"[A-Za-z0-9]{4,20}", token):
                         cheque_col_tokens.append((x0, token))
                     elif abs(y - row_y) <= 8 and x_mid >= money_min_x and money_re.fullmatch(token):
                         col = min(("debit", "credit", "balance"), key=lambda name: abs(x_mid - centers[name]))
@@ -462,6 +521,14 @@ def _parse_canara_word_pages(
 
             debit = amounts.get("debit", 0)
             credit = amounts.get("credit", 0)
+            balance = amounts.get("balance")
+            description = " ".join(tok for _, _, tok in sorted(description_words, key=lambda item: (item[0], item[1]))).strip() or "Transaction"
+
+            if corp_mode and (description.upper().startswith("B/F") or "BROUGHT FORWARD" in description.upper()):
+                if balance is not None:
+                    prev_bal = balance
+                continue
+
             reversed_column_entry = False
             # Normalize negative reversal entries in Debit column (e.g. Canara IMPS-DR REV) into positive Credit
             if debit < 0 and credit == 0:
@@ -472,14 +539,28 @@ def _parse_canara_word_pages(
                 debit = -credit
                 credit = 0
                 reversed_column_entry = True
-            balance = amounts.get("balance")
-            description = " ".join(tok for _, _, tok in sorted(description_words, key=lambda item: (item[0], item[1]))).strip() or "Transaction"
+
+            # Running-balance delta always determines direction when non-zero ambiguity exists
+            if balance is not None and prev_bal is not None and not reversed_column_entry:
+                delta = balance - prev_bal
+                amt = credit or debit
+                if amt > 0 and debit > 0 and credit > 0:
+                    if delta == credit - debit:
+                        pass
+                elif amt > 0:
+                    if delta == amt:
+                        credit, debit = amt, 0
+                    elif delta == -amt:
+                        debit, credit = amt, 0
+
             needs_review = reversed_column_entry or balance is None or (debit == 0 and credit == 0) or (debit > 0 and credit > 0)
             review_reason = (
                 "Negative column reversal entry auto-reconciled to opposite side; verify against statement"
                 if reversed_column_entry
                 else ("Verify amount or closing balance extracted from Canara Bank statement" if needs_review else None)
             )
+            if balance is not None:
+                prev_bal = balance
             transactions.append(
                 ExtractedTransaction(
                     page_number=page_number,
@@ -492,11 +573,248 @@ def _parse_canara_word_pages(
                     debit_paise=debit,
                     credit_paise=credit,
                     balance_paise=balance,
-                    confidence=0.92 if reversed_column_entry else (0.96 if not needs_review else 0.65),
+                    confidence=0.92 if reversed_column_entry else (0.98 if not needs_review else 0.65),
                     needs_review=needs_review,
                     review_reason=review_reason,
                 )
             )
+    return transactions
+
+
+def _parse_kvb_word_pages(
+    pages: list[list[tuple]],
+    known_names: list[str],
+    opening_balance_paise: Optional[int] = None,
+) -> list[ExtractedTransaction]:
+    """Parse Karur Vysya Bank (KVB) positioned columns using running-balance delta for direction."""
+    transactions: list[ExtractedTransaction] = []
+    money_re = re.compile(r"^-?[\d,]+\.\d{2}(?:CR|DR)?$", re.IGNORECASE)
+    date_re = re.compile(r"^\d{2}-\d{2}-\d{4}$")
+    template: dict[str, float] = {}
+    prev_bal: Optional[int] = opening_balance_paise
+    row_counter = 0
+
+    for page_number, words in enumerate(pages, start=1):
+        if not words:
+            continue
+        lines: dict[int, list[tuple]] = {}
+        for word in words:
+            lines.setdefault(round(float(word[1]) / 3), []).append(word)
+        ordered = sorted(lines.items())
+
+        header_line: int | None = None
+        centers = template.copy()
+        for line_key, line_words in ordered:
+            normalized = [str(w[4]).lower().strip(".:/") for w in line_words]
+            if (
+                "description" in normalized
+                and "debit" in normalized
+                and "credit" in normalized
+                and "balance" in normalized
+                and ("transaction" in normalized or "branch" in normalized)
+            ):
+                def col_mid(label: str) -> float:
+                    tok = next(w for w in line_words if str(w[4]).lower().strip(".:/") == label)
+                    return (float(tok[0]) + float(tok[2])) / 2
+
+                centers = {
+                    "debit": col_mid("debit"),
+                    "credit": col_mid("credit"),
+                    "balance": col_mid("balance"),
+                    "desc_x": col_mid("description"),
+                    "branch_x": col_mid("branch") if "branch" in normalized else 170.0,
+                    "chq_x": col_mid("cheque") if "cheque" in normalized else 210.0,
+                }
+                template = centers.copy()
+                header_line = line_key
+                break
+
+        if header_line is None and template:
+            header_line = min((k for k, _ in ordered), default=-1) - 1
+        if header_line is None or not all(k in centers for k in ("debit", "credit", "balance")):
+            continue
+
+        date_limit = 95.0
+        val_start = 105.0
+        val_end = centers["branch_x"] - 10.0
+        desc_start = min(260.0, centers["desc_x"] - 25.0)
+        desc_end = centers["debit"] - 35.0
+        money_min_x = desc_end
+
+        date_rows: list[tuple[int, str, float]] = []
+        for line_key, line_words in ordered:
+            if line_key <= header_line:
+                continue
+            sorted_lw = sorted(line_words, key=lambda w: float(w[0]))
+            dw = next((w for w in sorted_lw if float(w[0]) < date_limit and date_re.fullmatch(str(w[4]))), None)
+            if dw:
+                nd = _normalize_date(str(dw[4]))
+                if nd:
+                    date_rows.append((line_key, nd, float(dw[1])))
+
+        for idx, (line_key, txn_date, row_y) in enumerate(date_rows):
+            next_y = date_rows[idx + 1][2] if idx + 1 < len(date_rows) else 790.0
+            amounts: dict[str, int] = {}
+            single_amt_cand: list[tuple[float, int]] = []
+            desc_words: list[tuple[int, float, str]] = []
+            val_words: list[tuple[float, str]] = []
+            chq_words: list[tuple[float, str]] = []
+
+            for cont_key, line_words in ordered:
+                if cont_key < line_key - 1:
+                    continue
+                line_text_u = " ".join(str(w[4]) for w in line_words).upper()
+                if "NOTE :- THIS IS A COMPUTER GENERATED" in line_text_u or line_text_u.startswith("PAGE NO."):
+                    break
+                for word in line_words:
+                    y = float(word[1])
+                    if y < row_y - 4 or y >= next_y - 4 or y >= 785:
+                        continue
+                    x0 = float(word[0])
+                    x_mid = (x0 + float(word[2])) / 2
+                    tok = str(word[4]).strip()
+                    if abs(y - row_y) <= 7 and val_start <= x0 < val_end and date_re.fullmatch(tok):
+                        val_words.append((x0, tok))
+                    elif abs(y - row_y) <= 7 and centers["branch_x"] + 20.0 <= x0 < desc_start and re.fullmatch(r"\d{4,16}", tok):
+                        chq_words.append((x0, tok))
+                    elif abs(y - row_y) <= 7 and x_mid >= money_min_x and money_re.fullmatch(tok):
+                        col = min(("debit", "credit", "balance"), key=lambda name: abs(x_mid - centers[name]))
+                        val = _to_paise(tok)
+                        if val is not None:
+                            amounts[col] = val
+                            if col in ("debit", "credit"):
+                                single_amt_cand.append((x_mid, val))
+                    elif desc_start <= x0 < desc_end:
+                        desc_words.append((cont_key, x0, tok))
+
+            balance = amounts.get("balance")
+            debit = amounts.get("debit", 0)
+            credit = amounts.get("credit", 0)
+            amt = credit or debit
+
+            # Ground-truth rule: Direction MUST always come from running-balance delta when available
+            direction_verified = False
+            if balance is not None and prev_bal is not None and amt > 0 and not (debit > 0 and credit > 0):
+                delta = balance - prev_bal
+                if delta == amt:
+                    credit, debit = amt, 0
+                    direction_verified = True
+                elif delta == -amt:
+                    debit, credit = amt, 0
+                    direction_verified = True
+
+            row_counter += 1
+            desc = " ".join(t for _, _, t in sorted(desc_words, key=lambda item: (item[0], item[1]))).strip() or "Transaction"
+            value_date = _normalize_date(" ".join(t for _, t in sorted(val_words))) if val_words else None
+            cheque_no = "".join(t for _, t in sorted(chq_words)) if chq_words else None
+
+            needs_rev = balance is None or (debit == 0 and credit == 0) or (debit > 0 and credit > 0) or (prev_bal is not None and not direction_verified)
+            reason = "Balance continuity or amount mismatch; verify against KVB statement" if needs_rev else None
+            if balance is not None:
+                prev_bal = balance
+
+            transactions.append(
+                ExtractedTransaction(
+                    page_number=page_number,
+                    row_index=row_counter,
+                    txn_date=txn_date,
+                    value_date=value_date,
+                    cheque_number=cheque_no,
+                    description_raw=desc,
+                    description_masked=mask_sensitive_text(desc, known_names),
+                    debit_paise=debit,
+                    credit_paise=credit,
+                    balance_paise=balance,
+                    confidence=0.98 if not needs_rev else 0.72,
+                    needs_review=needs_rev,
+                    direction_verified=direction_verified,
+                    review_reason=reason,
+                )
+            )
+    return transactions
+
+
+def _parse_axis_table_pages(
+    file_bytes: bytes,
+    known_names: list[str],
+    opening_balance_paise: Optional[int] = None,
+) -> list[ExtractedTransaction]:
+    """Parse Axis Bank bordered table PDFs accurately via PyMuPDF find_tables()."""
+    transactions: list[ExtractedTransaction] = []
+    doc = fitz.open(stream=file_bytes, filetype="pdf")
+    prev_bal: Optional[int] = opening_balance_paise
+    row_counter = 0
+
+    try:
+        for page_number, page in enumerate(doc, start=1):
+            tabs = page.find_tables()
+            if not tabs or not tabs.tables:
+                continue
+            for table in tabs.tables:
+                rows = table.extract()
+                if not rows:
+                    continue
+                for row in rows:
+                    if not row or len(row) < 7:
+                        continue
+                    c_date = (row[1] or "").strip()
+                    txn_date = _normalize_date(c_date)
+                    if not txn_date:
+                        continue
+                    c_vdate = (row[2] or "").strip()
+                    value_date = _normalize_date(c_vdate)
+                    desc = " ".join(str(row[3] or "").split())
+                    if any(m in desc.upper() for m in ("OPENING BALANCE", "CLOSING BALANCE")):
+                        bal_skip = _to_paise(str(row[6] or ""))
+                        if bal_skip is not None:
+                            prev_bal = bal_skip
+                        continue
+                    amt = _to_paise(str(row[4] or ""))
+                    dc = str(row[5] or "").strip().upper()
+                    balance = _to_paise(str(row[6] or ""))
+                    chq = str(row[7] or "").strip() if len(row) > 7 else ""
+                    cheque_no = chq if chq and re.fullmatch(r"[A-Za-z0-9]{4,20}", chq) else None
+                    if amt is None:
+                        continue
+
+                    debit = amt if dc == "DR" else 0
+                    credit = amt if dc == "CR" else 0
+                    direction_verified = False
+                    if balance is not None and prev_bal is not None:
+                        delta = balance - prev_bal
+                        if delta == amt:
+                            credit, debit = amt, 0
+                            direction_verified = True
+                        elif delta == -amt:
+                            debit, credit = amt, 0
+                            direction_verified = True
+
+                    row_counter += 1
+                    needs_rev = balance is None or (debit == 0 and credit == 0) or (debit > 0 and credit > 0) or (prev_bal is not None and not direction_verified)
+                    reason = "Axis balance continuity or DR/CR mismatch; verify row" if needs_rev else None
+                    if balance is not None:
+                        prev_bal = balance
+
+                    transactions.append(
+                        ExtractedTransaction(
+                            page_number=page_number,
+                            row_index=row_counter,
+                            txn_date=txn_date,
+                            value_date=value_date,
+                            cheque_number=cheque_no,
+                            description_raw=desc or "Transaction",
+                            description_masked=mask_sensitive_text(desc or "Transaction", known_names),
+                            debit_paise=debit,
+                            credit_paise=credit,
+                            balance_paise=balance,
+                            confidence=0.98 if not needs_rev else 0.72,
+                            needs_review=needs_rev,
+                            direction_verified=direction_verified,
+                            review_reason=reason,
+                        )
+                    )
+    finally:
+        doc.close()
     return transactions
 
 
@@ -758,17 +1076,55 @@ def _extract_bank_metadata(text: str, bank_name: str) -> BankProfileMetadata:
     ifsc_match = RE_IFSC.search(text)
     holder_match = RE_HOLDER.search(text)
     branch_match = RE_BRANCH.search(text)
+    from_to_match = _RE_FROM_TO_PERIOD.search(text)
     period_match = RE_PERIOD.search(text)
     type_match = RE_ACCT_TYPE.search(text)
     open_match = RE_OPENING.search(text)
     close_match = RE_CLOSING.search(text)
 
     acct_raw = re.sub(r"[\s-]", "", acct_match.group(1)) if acct_match else None
-    holder = holder_match.group(1).strip().splitlines()[0] if holder_match else None
-    branch = branch_match.group(1).strip().splitlines()[0] if branch_match else None
-    period = period_match.group(1).strip().splitlines()[0] if period_match else None
+    holder = holder_match.group(1).strip().splitlines()[0].strip() if holder_match else None
+    if holder:
+        holder = re.sub(r"^(?:Messrs\.?\s+)", "", holder, flags=re.IGNORECASE).strip()
+    if not holder:
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        for idx, ln in enumerate(lines[:15]):
+            if "JOINT HOLDER" in ln.upper() and idx > 0:
+                cand = lines[idx - 1].strip()
+                if len(cand) >= 4 and "STATEMENT" not in cand.upper():
+                    holder = cand
+                    break
+
+    branch = branch_match.group(1).strip().splitlines()[0].strip() if branch_match else None
+    if branch and (branch.upper() in {"NAME", "CODE", "SOL"} or "AUTOSWEEP" in branch.upper() or "LINKED" in branch.upper()):
+        branch = None
+    if not branch:
+        m_sol = re.search(r"\b([A-Z][A-Z .,'&-]{4,40}\(\d{4}\))", text)
+        if m_sol:
+            branch = " ".join(m_sol.group(1).split())
+
+    period: Optional[str] = None
+    if from_to_match:
+        period = f"{from_to_match.group(1).strip()} to {from_to_match.group(2).strip()}"
+    elif period_match:
+        period = period_match.group(1).strip().splitlines()[0].strip()
+
     opening_paise = _to_paise(open_match.group(1)) if open_match else None
     closing_paise = _to_paise(close_match.group(1)) if close_match else None
+
+    acct_type = type_match.group(1).strip() if type_match else None
+    upper_text = text.upper()
+    if acct_type:
+        if any(tok in acct_type.upper() for tok in ("OD", "OCC", "OVERDRAFT")):
+            acct_type = acct_type.upper()
+        else:
+            acct_type = acct_type.title()
+    elif (opening_paise is not None and opening_paise < 0) or (
+        "DEBIT INTEREST" in upper_text or "OVERLINE" in upper_text
+    ):
+        acct_type = "OD/CC"
+    else:
+        acct_type = "Current"
 
     fields_found = sum(
         1
@@ -793,7 +1149,7 @@ def _extract_bank_metadata(text: str, bank_name: str) -> BankProfileMetadata:
         account_number_raw=acct_raw,
         account_number_masked=mask_account_number(acct_raw),
         ifsc_code=ifsc_match.group(1).upper() if ifsc_match else None,
-        account_type=type_match.group(1).title() if type_match else "Current",
+        account_type=acct_type,
         statement_period=period,
         currency="INR",
         opening_balance_paise=opening_paise,
@@ -1044,15 +1400,19 @@ def extract_statement(
     elif profile.profile_id == "HDFC_V1" and structured_pages:
         transactions = _parse_hdfc_word_pages(structured_pages, known_names)
     elif profile.profile_id == "CANARA_V1" and structured_pages:
-        transactions = _parse_canara_word_pages(structured_pages, known_names)
+        transactions = _parse_canara_word_pages(structured_pages, known_names, metadata.opening_balance_paise)
+    elif profile.profile_id == "KVB_V1" and structured_pages:
+        transactions = _parse_kvb_word_pages(structured_pages, known_names, metadata.opening_balance_paise)
+    elif profile.profile_id == "AXIS_V1" and not used_ocr and (file_bytes[:4] == b"%PDF" or lower_name.endswith(".pdf")):
+        transactions = _parse_axis_table_pages(file_bytes, known_names, metadata.opening_balance_paise)
 
-    # Try universal positioned table parser for SBI, ICICI, Axis, Kotak, Indian Bank, IOB, BOB, OCR'd pages, or if specialized parser yielded 0 rows
+    # Try universal positioned table parser for SBI, ICICI, Axis (OCR), Kotak, Indian Bank, IOB, BOB, or if specialized parser yielded 0 rows
     if not transactions and structured_pages:
         transactions = _parse_generic_positioned_pages(structured_pages, known_names, ocr_mode=used_ocr)
 
     # Smart fallback across other positioned parsers if layout differed from header IFSC
     if not transactions and structured_pages:
-        for parser_fn in (_parse_hdfc_word_pages, _parse_canara_word_pages, _parse_tmb_word_pages):
+        for parser_fn in (_parse_hdfc_word_pages, _parse_canara_word_pages, _parse_kvb_word_pages, _parse_tmb_word_pages):
             candidate = parser_fn(structured_pages, known_names)
             if candidate:
                 transactions = candidate

@@ -1,0 +1,648 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Vasco report comparison</title>
+<meta name="claude:search" content="Side-by-side review of two bank statement analysis reports for Vasco Bio Bag Enterprises. Shows which agreed plan changes are done, which numbers disagree between the reports, ranked fixes, and a standard section layout with sample trackers. Also called a report comparison or audit checklist.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column, tables scroll sideways inside their own box, findings as short four-line cards. */
+:root {
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --bg: #f3f6f7;
+  --surface: #ffffff;
+  --surface-2: #e9eff2;
+  --fg: #12212a;
+  --muted: #52636d;
+  --line: #d3dde2;
+  --accent: #0e5a6c;
+  --accent-soft: #d9ebf0;
+  --good: #17703f;
+  --good-soft: #dcf0e4;
+  --warn: #8f5a00;
+  --warn-soft: #faedcf;
+  --bad: #aa2f28;
+  --bad-soft: #f6dedb;
+  --neutral-soft: #e2e8eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d161b;
+    --surface: #142028;
+    --surface-2: #1b2b35;
+    --fg: #e5edf1;
+    --muted: #98aab5;
+    --line: #283943;
+    --accent: #62c4d9;
+    --accent-soft: #163640;
+    --good: #62d197;
+    --good-soft: #143325;
+    --warn: #eab455;
+    --warn-soft: #36290e;
+    --bad: #f2897f;
+    --bad-soft: #3b1d1a;
+    --neutral-soft: #223039;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d161b;
+  --surface: #142028;
+  --surface-2: #1b2b35;
+  --fg: #e5edf1;
+  --muted: #98aab5;
+  --line: #283943;
+  --accent: #62c4d9;
+  --accent-soft: #163640;
+  --good: #62d197;
+  --good-soft: #143325;
+  --warn: #eab455;
+  --warn-soft: #36290e;
+  --bad: #f2897f;
+  --bad-soft: #3b1d1a;
+  --neutral-soft: #223039;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.55;
+  padding-block: 28px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1080px; margin: 0 auto; }
+h1, h2, h3 { font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.3rem); line-height: 1.15; }
+h2 { font-size: 1.4rem; line-height: 1.25; }
+h3 { font-size: 1.02rem; line-height: 1.35; }
+p { margin: 0; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.kicker { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+.lede { max-width: 66ch; color: var(--muted); margin-top: 12px; }
+.small { font-size: 13px; color: var(--muted); }
+section { margin-top: 44px; }
+section > h2 { margin-bottom: 8px; }
+section > .intro { max-width: 70ch; color: var(--muted); margin-bottom: 16px; }
+.mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.num { text-align: right; white-space: nowrap; }
+
+nav.index { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; padding: 0; list-style: none; }
+nav.index a { display: inline-block; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); text-decoration: none; font-size: 13px; color: var(--fg); }
+nav.index a:hover { border-color: var(--accent); color: var(--accent); }
+
+.files { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 22px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; min-width: 0; }
+.panel h3 { margin-bottom: 4px; }
+.panel .file { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.panel p { margin-top: 8px; }
+.panel ul { margin: 8px 0 0; padding-left: 18px; }
+.panel li + li { margin-top: 4px; }
+
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 18px; }
+.strip div { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 14px; }
+.strip b { display: block; font-family: var(--mono); font-size: 1.5rem; font-weight: 500; line-height: 1.2; }
+.strip span { font-size: 13px; color: var(--muted); }
+
+.tw { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); background: var(--surface-2); padding: 9px 12px; font-weight: 600; white-space: nowrap; }
+td { padding: 9px 12px; border-top: 1px solid var(--line); vertical-align: top; }
+td.num, th.num { text-align: right; }
+td.c, th.c { text-align: center; }
+.t-sm table { font-size: 13.5px; }
+caption { text-align: left; padding: 0 0 8px; font-size: 13px; color: var(--muted); caption-side: top; }
+.tblock { margin-top: 18px; }
+.tblock > h3 { margin-bottom: 8px; }
+.note { font-size: 13px; color: var(--muted); margin-top: 8px; max-width: 80ch; }
+
+.chip { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+.chip.done, .chip.kept, .chip.new { background: var(--good-soft); color: var(--good); }
+.chip.partly, .chip.changed, .chip.reduced { background: var(--warn-soft); color: var(--warn); }
+.chip.open, .chip.dropped { background: var(--bad-soft); color: var(--bad); }
+.chip.removed, .chip.neutral { background: var(--neutral-soft); color: var(--muted); }
+.chip.accent { background: var(--accent-soft); color: var(--accent); }
+
+.bar { display: flex; height: 30px; border-radius: 4px; overflow: hidden; margin: 10px 0 8px; }
+.bar span { display: flex; align-items: center; padding: 0 10px; font-size: 12px; font-weight: 600; color: var(--bg); white-space: nowrap; overflow: hidden; }
+.bar .s1 { background: var(--bad); width: 59.9%; }
+.bar .s2 { background: var(--warn); width: 35%; }
+.bar .s3 { background: var(--muted); width: 5.1%; padding: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); }
+
+.group { margin-top: 28px; display: flex; align-items: center; gap: 10px; }
+.group h3 { font-size: 1.1rem; }
+.finding { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; margin-top: 12px; }
+.finding header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 8px; }
+.finding .n { font-family: var(--mono); font-size: 13px; font-weight: 500; color: var(--accent); }
+.finding .where { font-size: 12.5px; color: var(--muted); }
+.finding dl { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+.finding dt { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); padding-top: 2px; }
+.finding dd { margin: 0; min-width: 0; }
+.finding dd ul { margin: 4px 0 0; padding-left: 18px; }
+@media (max-width: 560px) {
+  .finding dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .finding dt { padding-top: 8px; }
+}
+.verdict { margin-top: 26px; background: var(--accent-soft); border-radius: 6px; padding: 14px 16px; }
+.verdict p + p { margin-top: 4px; }
+
+ol.steps { padding-left: 22px; margin: 0; max-width: 78ch; }
+ol.steps li + li { margin-top: 8px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.sym { font-family: var(--mono); font-weight: 500; }
+.sym.ok { color: var(--good); }
+.sym.none { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+
+<div class="wrap">
+
+<header>
+  <p class="kicker">Vasco Bio Bag Enterprises · Canara Bank OD/OCC · 1 Jul 2025 to 30 Jun 2026</p>
+  <h1>Vasco report comparison</h1>
+  <p class="lede">Report 1 is the first narrative report. Report 2 is the rebuild made after the agreed changes. This page checks the plan, lists every number that does not agree, and sets out one layout to follow from here.</p>
+
+  <div class="files">
+    <div class="panel">
+      <h3>Report 1</h3>
+      <p class="file">Vasco_BioBag_Financial_Analysis_Report.pdf</p>
+      <p>15 pages, made 2 Jul 2026, 21 sections. Reads like an analyst note. It names the loans, gives causes and passes verdicts.</p>
+    </div>
+    <div class="panel">
+      <h3>Report 2</h3>
+      <p class="file">VASCO_BIO_BAG_ENTERPRISES_Canara_Financial_Analysis_Report.pdf</p>
+      <p>18 pages, classification rules v2.0, 16 sections. Reads like a ledger audit. It writes "unconfirmed" or "unavailable" when the statement does not show a fact.</p>
+    </div>
+  </div>
+  <p class="small" style="margin-top:12px">L = lakh (1,00,000). cr = crore (1,00,00,000). Figures come from the printed PDFs only.</p>
+
+  <ul class="index" aria-label="Page sections" style="display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none">
+    <li><a href="#bottom-line" style="display:inline-block;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);text-decoration:none;font-size:13px;color:var(--fg)">Bottom line</a></li>
+    <li><a href="#plan-check" style="display:inline-block;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);text-decoration:none;font-size:13px;color:var(--fg)">Plan check</a></li>
+    <li><a href="#section-map" style="display:inline-block;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);text-decoration:none;font-size:13px;color:var(--fg)">Section map</a></li>
+    <li><a href="#numbers" style="display:inline-block;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);text-decoration:none;font-size:13px;color:var(--fg)">Numbers</a></li>
+    <li><a href="#fixes" style="display:inline-block;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);text-decoration:none;font-size:13px;color:var(--fg)">Fixes</a></li>
+    <li><a href="#pattern" style="display:inline-block;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);text-decoration:none;font-size:13px;color:var(--fg)">Pattern to follow</a></li>
+    <li><a href="#next-steps" style="display:inline-block;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);text-decoration:none;font-size:13px;color:var(--fg)">Next steps</a></li>
+  </ul>
+</header>
+
+<section id="bottom-line">
+  <h2>Bottom line</h2>
+  <p class="intro">Use Report 2 as the base. Its totals match Report 1 to the rupee, every section the plan removed is gone, and it no longer guesses lenders, causes or due dates.</p>
+  <p class="intro" style="margin-top:-6px">It is not ready to send. Two plan items are half done and one is open. Five number problems can mislead a reader. The biggest is the risk score, where 60% of the points come from NEFT returns.</p>
+
+  <div class="strip">
+    <div><b>8 of 11</b><span>plan items done</span></div>
+    <div><b>2</b><span>plan items half done</span></div>
+    <div><b>1</b><span>plan item open</span></div>
+    <div><b>5</b><span>must-fix number problems</span></div>
+  </div>
+
+  <div class="cols" style="margin-top:16px">
+    <div class="panel">
+      <h3>Report 2 does better</h3>
+      <ul>
+        <li>Every total ties to the ledger, and Section 16 shows the check.</li>
+        <li>No guessing. Lenders, due dates and causes stay "unconfirmed" until shown.</li>
+        <li>The rule version is printed, so the same statement gives the same report.</li>
+        <li>Correct on cheque returns (0) and on the July 2025 stress label.</li>
+        <li>Finds three facility accounts and one personal loan line Report 1 missed.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Report 1 still does better</h3>
+      <ul>
+        <li>A source-of-funds split and a list of large credits with no stated purpose.</li>
+        <li>Customer names merged, so the biggest customer shows as one line.</li>
+        <li>Inward and outward cheque summaries, and the stress rule printed under the month table.</li>
+        <li>A loan tracker in one table with amounts.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="plan-check">
+  <h2>Plan check</h2>
+  <p class="intro">Each line from your plan notes, checked against Report 2.</p>
+  <div class="tw t-sm">
+    <table style="min-width:720px">
+      <thead><tr><th>#</th><th>Plan item</th><th>Status</th><th>What Report 2 shows</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">1</td><td>One risk score in the Executive Summary</td><td><span class="chip done">Done</span></td><td>31.00 of 100, "Moderate (provisional)". It sits as one row of a table, so it is not prominent (fix 11).</td></tr>
+        <tr><td class="mono">2</td><td>Net Cash Flow Tracking as a table</td><td><span class="chip done">Done</span></td><td>Month, Credits, Debits, Net flow, Direction.</td></tr>
+        <tr><td class="mono">3</td><td>Loan Repayment Tracker in the new column pattern</td><td><span class="chip partly">Partly</span></td><td>Date Cleared columns exist. Cells still say "Yes" and "No observation", not ✓ and – (fix 6).</td></tr>
+        <tr><td class="mono">4</td><td>Important Payment Dates Tracker</td><td><span class="chip partly">Partly</span></td><td>Tracker exists, but with the wrong columns and status words. GST and income tax have no rows (fix 7).</td></tr>
+        <tr><td class="mono">5</td><td>Remove Closing Balance Stress Analysis</td><td><span class="chip done">Done</span></td><td>Gone.</td></tr>
+        <tr><td class="mono">6</td><td>Remove the three Section 11 parts (top UPI senders, top IMPS receivers, same-day UPI repeats)</td><td><span class="chip done">Done</span></td><td>None of the three appear.</td></tr>
+        <tr><td class="mono">7</td><td>Keep the rest of Section 11</td><td><span class="chip open">Open</span></td><td>The whole UPI, card and net-banking section is gone, not only the three parts (fix 8).</td></tr>
+        <tr><td class="mono">8</td><td>Remove Overdue Loan Recovery Collections</td><td><span class="chip done">Done</span></td><td>Gone.</td></tr>
+        <tr><td class="mono">9</td><td>Remove Receivable Stress Analysis</td><td><span class="chip done">Done</span></td><td>Gone.</td></tr>
+        <tr><td class="mono">10</td><td>Remove Compliance Delay Observations</td><td><span class="chip done">Done</span></td><td>Gone.</td></tr>
+        <tr><td class="mono">11</td><td>Remove Narrative Observations with Risk Interpretation</td><td><span class="chip done">Done</span></td><td>Gone.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="tblock">
+    <h3>The four accuracy checks, with my answer to each</h3>
+    <div class="tw t-sm" style="margin-top:8px">
+      <table style="min-width:720px">
+        <thead><tr><th>Check from the plan</th><th>My answer</th><th>Detail</th></tr></thead>
+        <tbody>
+          <tr><td>Should NEFT returns drive the risk score?</td><td><b>No.</b> Leave them out of the score. Show them as a count.</td><td>Fix 1</td></tr>
+          <tr><td>Three "Facility account" debits: repayment or sweep?</td><td><b>Repayment, everywhere,</b> on their own line next to the fixed EMIs.</td><td>Fix 2</td></tr>
+          <tr><td>Prompt Elevators and Ambrose totals differ</td><td><b>Explain it in the report.</b> Show "all debits" and "matched to pattern" side by side.</td><td>Fix 4</td></tr>
+          <tr><td>Most credits are unclassified</td><td><b>Both.</b> Say it on page 1 and add three rules that cut it to about a quarter.</td><td>Fix 5</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="section-map">
+  <h2>Section map</h2>
+  <p class="intro">Where each Report 1 section went. Three sections were dropped that the plan did not list.</p>
+  <div class="tw t-sm">
+    <table style="min-width:760px">
+      <thead><tr><th>Report 1 section</th><th>Report 2 section</th><th>Status</th><th>What happened</th></tr></thead>
+      <tbody>
+        <tr><td>1 Executive Dashboard Summary</td><td>1 Executive Dashboard Summary</td><td><span class="chip changed">Changed</span></td><td>Adds the risk score and its parts. Payment returns: 15 in Report 1, 10 in Report 2.</td></tr>
+        <tr><td>2 Month-wise Credit / Debit Analysis</td><td>2 Month-wise Credit / Debit Analysis</td><td><span class="chip kept">Kept</span></td><td>Same 12 rows. July 2025 is now "Critical", not "Stressed".</td></tr>
+        <tr><td>3 Net Cash Flow Tracking</td><td>3 Net Cash Flow Tracking</td><td><span class="chip changed">Changed</span></td><td>Table, plus a cumulative table, coverage % and charts.</td></tr>
+        <tr><td>4 Closing Balance Stress Analysis</td><td>none</td><td><span class="chip removed">Removed (plan)</span></td><td></td></tr>
+        <tr><td>5 Total Credits &amp; Debits Summary</td><td>4 Total Credits and Debits Summary</td><td><span class="chip changed">Changed</span></td><td>New channel rules and a purpose table. Adds Auto-debit and E-commerce channels.</td></tr>
+        <tr><td>6 Existing EMI &amp; Loan Mapping</td><td>5 Existing EMI and Loan Mapping</td><td><span class="chip changed">Changed</span></td><td>Adds three facility accounts, one "OTH-LOAN" line and a named-counterparty table. Rent moves out.</td></tr>
+        <tr><td>7 Loan Repayment Tracker</td><td>7 Loan Repayment Tracker</td><td><span class="chip changed">Changed</span></td><td>New layout with Date Cleared columns. Still "Yes" and "No observation".</td></tr>
+        <tr><td>8 Recurring Lender Detection</td><td>6 Recurring Financial Exposure Indicators</td><td><span class="chip reduced">Reduced</span></td><td>14 counterparties with a flag each became 2 rows.</td></tr>
+        <tr><td>9 Cheque Inward &amp; Outward Summary</td><td>none</td><td><span class="chip dropped">Dropped (not in plan)</span></td><td>Inward cheques by bank and the outward cheque list are gone.</td></tr>
+        <tr><td>10 Cheque Bounce / Return Analysis</td><td>8 Cheque Return Analysis</td><td><span class="chip changed">Changed</span></td><td>Lists the 10 NEFT returns. The two ICICI mandate returns of 10 Sep 2025 show only in the loan tracker.</td></tr>
+        <tr><td>11 UPI / Card / Net Banking</td><td>none</td><td><span class="chip dropped">Dropped (plan said keep)</span></td><td>The plan removed three parts only.</td></tr>
+        <tr><td>12 Vendor &amp; Customer Payment Patterns</td><td>9 Counterparty Analysis</td><td><span class="chip changed">Changed</span></td><td>Two top-10 lists became one 40-row list with names not merged.</td></tr>
+        <tr><td>13 Customer / Source-of-Funds</td><td>none</td><td><span class="chip dropped">Dropped (not in plan)</span></td><td>The only view of where credits came from.</td></tr>
+        <tr><td>14 Expense Category Breakdown</td><td>4 (purpose table)</td><td><span class="chip changed">Changed</span></td><td>New purpose list with Electricity and Rent split out.</td></tr>
+        <tr><td>15 Overdue Loan Recovery Collections</td><td>none</td><td><span class="chip removed">Removed (plan)</span></td><td></td></tr>
+        <tr><td>16 Suspicious &amp; Recurring Flags</td><td>10 Transaction Pattern Analysis</td><td><span class="chip reduced">Reduced</span></td><td>Two counts remain. The large-credit flags are gone (fix 10).</td></tr>
+        <tr><td>17 GST / Tax Observations</td><td>11 Tax and Statutory Payment Analysis</td><td><span class="chip changed">Changed</span></td><td>"No applicable evidence found."</td></tr>
+        <tr><td>18 OD / CC Limit Utilization</td><td>14 Liquidity and Balance Analysis</td><td><span class="chip changed">Changed</span></td><td>The proxy utilisation is gone. No sanctioned limit was supplied.</td></tr>
+        <tr><td>19 Receivable Stress Analysis</td><td>none</td><td><span class="chip removed">Removed (plan)</span></td><td></td></tr>
+        <tr><td>20 Compliance Delay Observations</td><td>none</td><td><span class="chip removed">Removed (plan)</span></td><td></td></tr>
+        <tr><td>21 Narrative Observations</td><td>none</td><td><span class="chip removed">Removed (plan)</span></td><td></td></tr>
+        <tr><td>new</td><td>12 Bank-wise Analysis, 13 Consolidation Scope</td><td><span class="chip new">New</span></td><td>One account, so both are one line.</td></tr>
+        <tr><td>new</td><td>15 Important Payment Dates Tracker</td><td><span class="chip new">New</span></td><td>From the plan.</td></tr>
+        <tr><td>new</td><td>16 Reconciliation and Data Quality Report</td><td><span class="chip new">New</span></td><td>Ledger ties to 0.00 difference.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="numbers">
+  <h2>Numbers</h2>
+  <p class="intro">Both reports start from the same ledger, so the big figures agree. The differences are in how lines are named, counted and grouped.</p>
+
+  <div class="tblock">
+    <h3>Same in both</h3>
+    <div class="tw t-sm" style="margin-top:8px">
+      <table style="min-width:520px">
+        <thead><tr><th>Item</th><th class="num">INR</th><th class="c">Match</th></tr></thead>
+        <tbody>
+          <tr><td>Total credits</td><td class="num">11,53,90,323</td><td class="c"><span class="chip done">Same</span></td></tr>
+          <tr><td>Total debits</td><td class="num">11,37,23,159</td><td class="c"><span class="chip done">Same</span></td></tr>
+          <tr><td>Net cash flow</td><td class="num">16,67,164</td><td class="c"><span class="chip done">Same</span></td></tr>
+          <tr><td>Opening / closing balance</td><td class="num">−1,06,69,857 / −90,02,693</td><td class="c"><span class="chip done">Same</span></td></tr>
+          <tr><td>Lowest / highest balance</td><td class="num">−1,26,03,888 / −84,53,189</td><td class="c"><span class="chip done">Same</span></td></tr>
+          <tr><td>Postings</td><td class="num">2,967</td><td class="c"><span class="chip done">Same</span></td></tr>
+          <tr><td>All 12 monthly rows</td><td class="num">credits, debits, net, closing</td><td class="c"><span class="chip done">Same</span></td></tr>
+          <tr><td>Fixed loan EMIs</td><td class="num">28,46,834</td><td class="c"><span class="chip done">Same</span></td></tr>
+          <tr><td>Rent (10 payments)</td><td class="num">2,97,500</td><td class="c"><span class="chip done">Same</span></td></tr>
+          <tr><td>UPI received (555 postings)</td><td class="num">95,50,525</td><td class="c"><span class="chip done">Same</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="tblock">
+    <h3>Slips in Report 1 that Report 2 fixes</h3>
+    <div class="tw t-sm" style="margin-top:8px">
+      <table style="min-width:780px">
+        <thead><tr><th>Item</th><th>Report 1 says</th><th>Report 2 says</th><th>Read this as</th></tr></thead>
+        <tbody>
+          <tr><td>July 2025 stress label</td><td>Stressed</td><td>Critical</td><td>Report 1's own rule calls anything worse than −₹10L Critical. July 2025 is −₹16.6L. Report 2 is right.</td></tr>
+          <tr><td>Payment returns</td><td>15 (12 NEFT, 2 NACH, 1 cheque)</td><td>10, with 0 cheque returns</td><td>Report 1 lists only 10 NEFT returns in its own table. Its "cheque item" is a ₹10,521 duplicate listing that it says is not a bounce.</td></tr>
+          <tr><td>Months with negative net flow</td><td>7 of 12 (Section 3), 6 of 12 (Section 21)</td><td>7 of 12</td><td>7 is correct.</td></tr>
+          <tr><td>Bank charges and interest</td><td>₹58.0L (Section 5) and ₹95.0L (Section 14)</td><td>₹15.3L, 627 postings</td><td>Three figures for one line. Report 2 shows ₹12.25L of interest inside its number. Check against the narrations before anyone reuses Report 1's.</td></tr>
+          <tr><td>Cash deposits</td><td>₹1.317 cr (Section 5), ₹1.333 cr for deposits over ₹50k alone (Section 16), ₹1.367 cr in 47 deposits (Sections 13, 21)</td><td>₹1.317 cr, 45 postings</td><td>A part cannot be bigger than the whole. The extra ₹5.00L equals the two "Refund CASH" RTGS credits (₹2L and ₹3L) Report 1 describes. Report 2 holds.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="tblock">
+    <h3>Different rules, so pick one</h3>
+    <div class="tw t-sm" style="margin-top:8px">
+      <table style="min-width:780px">
+        <thead><tr><th>Item</th><th>Report 1</th><th>Report 2</th><th>Choose</th></tr></thead>
+        <tbody>
+          <tr><td>Posting counts by channel</td><td>NEFT 1,234, IMPS 633, RTGS 52</td><td>NEFT 920, IMPS 386, RTGS 41</td><td>Keep Report 2. Its rules are versioned. Rupee totals are close, counts are not.</td></tr>
+          <tr><td>Cheques</td><td>In: 56 cheques, ₹95.1L. Out: 3 cheques, ₹2.22L, yet its channel table shows ₹34.3L out</td><td>In: 70, ₹1.10 cr. Out: 26, ₹46.4L, including 10 self-withdrawals of ₹30.94L</td><td>Keep Report 2. Add back an inward-by-bank table and an outward list.</td></tr>
+          <tr><td>NBFC loan credits</td><td>₹62.14L (disbursements)</td><td>₹62.19L (all linked postings)</td><td>Both are fine. Say which one the line means. The ₹4,864 gap is other linked postings.</td></tr>
+          <tr><td>Loans in the mapping</td><td>5 NACH loans, rent as a fixed cost</td><td>5 NACH loans, 3 facility accounts, 1 "OTH-LOAN" line</td><td>Keep Report 2's list. See fix 2.</td></tr>
+          <tr><td>GST and fee items</td><td>4 debits for GST on bank charges, CGTMSE fee and NeSL fee</td><td>"No applicable evidence found"</td><td>Report 2 is safer, because these are bank-levied fees, not the business's own tax payments. Say so in one line.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="tblock">
+    <h3>Where the risk score of 31 comes from</h3>
+    <div class="bar" role="img" aria-label="Weighted points: returns 59.9 percent, negative cash flow 35.0 percent, all other parts 5.1 percent">
+      <span class="s1">Returns 60%</span><span class="s2">Negative cash flow 35%</span><span class="s3"></span>
+    </div>
+    <div class="legend">
+      <span>Returns: 1,500 of 2,502 weighted points</span>
+      <span>Negative cash flow: 875</span>
+      <span>Everything else together: 127 (5%)</span>
+    </div>
+    <div class="tw t-sm" style="margin-top:12px">
+      <table style="min-width:560px">
+        <thead><tr><th>Case</th><th class="num">Score</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr><td>As printed</td><td class="num">31.0</td><td>Report 2's own sum of its printed parts is 31.3. Print the unrounded parts.</td></tr>
+          <tr><td>NEFT returns not counted</td><td class="num">15.4</td><td>Other parts unchanged, weights spread over 65.</td></tr>
+          <tr><td>Also count the 2 ICICI mandate returns at 20 each</td><td class="num">20.0</td><td>The narration does not print a cause. It may double count the late-posting flag.</td></tr>
+          <tr><td>Facility accounts added to obligations</td><td class="num">+0.3</td><td>Applies on top of any case above.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">These are my sums from the printed weights. The score is "provisional" because the liquidity part (weight 20 of 100) is left out until the sanctioned OD limit is supplied.</p>
+  </div>
+</section>
+
+<section id="fixes">
+  <h2>Fixes, ranked</h2>
+  <p class="intro">Numbered so you can say "do 2 and 5". Each one says what the line is, what is wrong, the smallest fix, and what happens if we skip it.</p>
+
+  <div class="group"><span class="chip open">Must fix</span><h3>Numbers a reader could be misled by</h3></div>
+
+  <article class="finding">
+    <header><span class="n">1</span><h3>The risk score is mostly NEFT returns</h3><span class="where">Section 1</span></header>
+    <dl>
+      <dt>What it is</dt><dd>One 0 to 100 score for the whole business. It prints 31.00, "Moderate".</dd>
+      <dt>Problem</dt><dd>The returns part scores 100 and carries 60% of the points. It is built from 10 NEFT returns. Those are payments the other bank sent back (wrong or closed account), and the money came back. There are no cheque bounces. The returned money is ₹1.56L, which is 0.21% of NEFT outflow.</dd>
+      <dt>Fix</dt><dd>Leave NEFT returns out of the score and show them as a count. Score only the business's own cheque bounces and mandate (NACH/ECS) returns. The score becomes 15.4, or 20.0 if the two ICICI returns count.</dd>
+      <dt>If we skip it</dt><dd>A lender reads "31" and sees a bounce problem. There is none.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="n">2</span><h3>Facility-account debits are counted two ways</h3><span class="where">Sections 1, 4, 5, 7</span></header>
+    <dl>
+      <dt>What it is</dt><dd>Three "Facility account" lines (…9732, …3409, …5083) with 57 debits and ₹25.58L in total.</dd>
+      <dt>Problem</dt><dd>The loan tracker lists them as repayments. The totals call them "Credit facility sweep" and leave them out, so instalment outflow reads ₹28.47L. The Auto-debit line in Section 4 reads ₹54.05L, which is 28.47 plus 25.58. Their amounts vary and several land in one month, so they are not fixed EMIs.</dd>
+      <dt>Fix</dt><dd>Count them as repayments everywhere, on their own line: fixed EMIs ₹28.47L, facility-account debits ₹25.58L, total ₹54.05L. Write "lender not shown". The risk score moves by only +0.3.</dd>
+      <dt>If we skip it</dt><dd>Section 1 says ₹28.47L and Section 4 says ₹54.05L for the same thing.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="n">3</span><h3>Salary rows miss ₹1.92L</h3><span class="where">Section 15 against Section 4</span></header>
+    <dl>
+      <dt>What it is</dt><dd>The payment tracker lists salary payments by month.</dd>
+      <dt>Problem</dt><dd>The rows add to ₹20.04L over 23 postings. The purpose table says ₹21.96L over 29. Electricity, rent and loan rows tie exactly, so salary is the odd one. Dec 2025, Feb 2026 and Mar 2026 have no salary row.</dd>
+      <dt>Fix</dt><dd>Place the 6 missing postings in their months. If they cannot be placed, add one line: "6 salary postings, ₹1.92L, not placed in a month".</dd>
+      <dt>If we skip it</dt><dd>Anyone who adds the rows gets a total that does not match the report.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="n">4</span><h3>Prompt Elevators and Ambrose show two totals</h3><span class="where">Sections 5, 6, 7</span></header>
+    <dl>
+      <dt>What it is</dt><dd>Two names paid in round amounts and flagged as possible lenders.</dd>
+      <dt>Problem</dt><dd>Section 6 says ₹7.00L (Prompt) and ₹5.38L (Ambrose). Sections 5 and 7 say ₹4.00L over 4 payments and ₹0.90L over 1. Section 6 counts every debit to the name. The loan sections count only debits that fit a repeat pattern. Nothing says so. Section 6 also shows 6 months for each, where the tracker shows 4 and 1.</dd>
+      <dt>Fix</dt><dd>One table with two columns, "All debits" and "Matched to repayment pattern", and one line of explanation. Add money received from the same name. Report 1 shows AMBROSE S sent ₹2.70L by UPI, so the net view differs from the gross one.</dd>
+      <dt>If we skip it</dt><dd>The reader assumes one of the figures is wrong.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="n">5</span><h3>91% of credits are unclassified</h3><span class="where">Sections 1, 4</span></header>
+    <dl>
+      <dt>What it is</dt><dd>The purpose table tags each posting. "Unclassified" is the catch-all.</dd>
+      <dt>Problem</dt><dd>₹10.52 cr of ₹11.54 cr in credits (91.2%) and 1,830 of 2,967 postings (61.7%) sit in it. Debits are 25.6%. The note about this is on page 17, after the tables.</dd>
+      <dt>Fix</dt><dd>Put one line on page 1 with these shares. Then add three rules the data already supports: cash deposits (₹1.32 cr), 25 recurring named payers already in the counterparty list (₹5.63 cr), and the three NBFC-linked credits (₹0.62 cr). By my sums, unclassified credits fall to about 26%. Run the rules to confirm.</dd>
+      <dt>If we skip it</dt><dd>The credit side says almost nothing about where the money came from.</dd>
+    </dl>
+  </article>
+
+  <div class="group"><span class="chip partly">Should fix</span><h3>Plan items still open, and content that was lost</h3></div>
+
+  <article class="finding">
+    <header><span class="n">6</span><h3>Loan Repayment Tracker is not in the agreed format</h3><span class="where">Section 7, six pages</span></header>
+    <dl>
+      <dt>What it is</dt><dd>Planned layout: Counterparty, Actual Due Date, then each month with its Date Cleared, using ✓ or –.</dd>
+      <dt>Problem</dt><dd>Cells say "Yes" and "No observation". Headers read "2025-07 done". The table is cut into four, and a colour calendar repeats the same data above it. The ICICI due date (10 Sep 2025) shows in the first table and "Unknown" in the next three. A 44-row gap list repeats every dash. Only 2 of its rows add anything. Twelve are for the three NBFC loans in Jul to Oct 2025, before their first instalment.</dd>
+      <dt>Fix</dt><dd>One table. ✓ and –. Headers like "Jul 2025". One due-date column. Cut the calendar and the gap list, and keep the two ICICI notes about posting 3 days after the printed due date. Shade months before a facility's first observed payment so they are not read as missed.</dd>
+      <dt>If we skip it</dt><dd>The plan item stays open and the section stays six pages long.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="n">7</span><h3>Important Payment Dates Tracker uses the wrong columns</h3><span class="where">Section 15</span></header>
+    <dl>
+      <dt>What it is</dt><dd>Planned columns: Payment, Due Date, Date Paid, Status.</dd>
+      <dt>Problem</dt><dd>The columns are Payment / month, Actual due day, Observed dates, Amount, Status. All 42 rows say "Payment observed; due status unknown". There are no rows for GST or income tax.</dd>
+      <dt>Fix</dt><dd>Use the four planned columns. Show Paid when a payment is seen. Show Pending only when a due date is known and no payment is seen yet. Otherwise write "Not evidenced in statement". Add rows for GST, income tax and TDS with that wording. Never write "Overdue" from a bank statement alone.</dd>
+      <dt>If we skip it</dt><dd>The plan item stays open and the status column tells the reader nothing.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="n">8</span><h3>The rest of old Section 11 is gone</h3><span class="where">Channel summary</span></header>
+    <dl>
+      <dt>What it is</dt><dd>The plan removes three parts of Section 11 and keeps the rest.</dd>
+      <dt>Problem</dt><dd>Report 2 has no UPI, card or net-banking section. Lost: UPI is inward only, no card or POS use, and net-banking is the main outward route.</dd>
+      <dt>Fix</dt><dd>Add four lines under the channel table: UPI in (count and value), UPI out (none), card and POS (none), net-banking out (count and value).</dd>
+      <dt>If we skip it</dt><dd>The plan item stays open.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="n">9</span><h3>One party shows up as many lines</h3><span class="where">Section 9</span></header>
+    <dl>
+      <dt>What it is</dt><dd>A 40-row list of recurring names, credits and debits mixed.</dd>
+      <dt>Problem</dt><dd>POTHYS is in six rows (₹41.5L, ₹37.8L, ₹27.1L and three cheque-clearing rows), about ₹1.49 cr together. Bismi is two rows (₹75.3L together) and Murugalakshmi is two rows (₹63.8L together). The biggest customer never reaches the top of the list.</dd>
+      <dt>Fix</dt><dd>Merge name variants by a fixed rule (spacing and spelling). Show credits and debits in separate tables, top 15 each, with a small "variants" count.</dd>
+      <dt>If we skip it</dt><dd>Customer concentration looks lower than it is. POTHYS is about 13% of all credits.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="n">10</span><h3>Two useful items from Report 1 are gone</h3><span class="where">Sections 4 and 10</span></header>
+    <dl>
+      <dt>What it is</dt><dd>A source-of-funds split (trade customers 82.8%, cash 11.8%, NBFC loans 5.4%), and a list of large credits with no trade reference: SAMRDDHI ADVISORS ₹45L (₹10L on 7 Jan 2026, ₹35L on 24 Jun 2026) and ₹5L tagged "Refund CASH".</dd>
+      <dt>Problem</dt><dd>Neither is in Report 2 and neither was on the removal list. Lenders ask for exactly these. The ₹35L credit alone turns June 2026 net flow positive at ₹31.6L.</dd>
+      <dt>Fix</dt><dd>Re-add two small tables: "Source of funds" under the channel table, and "Large credits with no stated purpose" in Transaction Pattern Analysis. Facts only: date, amount, narration. No comment.</dd>
+      <dt>If we skip it</dt><dd>June 2026 looks like a strong month with no explanation.</dd>
+    </dl>
+  </article>
+
+  <div class="group"><span class="chip neutral">Nice to have</span><h3>Readability</h3></div>
+
+  <article class="finding">
+    <header><span class="n">11</span><h3>Put the score on top and show what drives it</h3><span class="where">Section 1</span></header>
+    <dl>
+      <dt>Fix</dt><dd>Show the score large, with its category and a one-line driver such as "net outflow in 7 of 12 months". Say why it is provisional: the sanctioned limit was not supplied.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="n">12</span><h3>The 12-month table appears three times</h3><span class="where">Sections 2 and 3</span></header>
+    <dl>
+      <dt>Fix</dt><dd>Section 2 keeps Opening, Credits, Debits, Closing, Stress. Section 3 becomes Month, Net flow, Direction, Cumulative net, Coverage %. No repeated columns.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="n">13</span><h3>Print the stress rule under the month table</h3><span class="where">Section 2</span></header>
+    <dl>
+      <dt>Fix</dt><dd>Report 1 printed it and Report 2 dropped it: better than −₹5L is Stable, −₹5L to −₹10L is Stressed, worse than −₹10L is Critical.</dd>
+    </dl>
+  </article>
+
+  <div class="verdict">
+    <p><b>Verdict: fix 1 to 7 first.</b></p>
+    <p><b>Lean:</b> about 53 rows can go (42 gap rows and the 11-row calendar in Section 7).</p>
+    <p><b>Not checked:</b> I read the printed PDFs only. The JSON and CSV exports were not open, so every tie-out above uses printed figures.</p>
+  </div>
+</section>
+
+<section id="pattern">
+  <h2>Pattern to follow</h2>
+  <p class="intro">One section order, one set of writing rules, and checks that run before any report is released.</p>
+
+  <div class="tblock">
+    <h3>Section order and what each must hold</h3>
+    <div class="tw t-sm" style="margin-top:8px">
+      <table style="min-width:700px">
+        <thead><tr><th>#</th><th>Section</th><th>Rule</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">1</td><td>Executive Dashboard Summary</td><td>Risk score large, with category and top driver. Totals. One line on how much of the credits and debits is unclassified.</td></tr>
+          <tr><td class="mono">2</td><td>Month-wise Credit / Debit Analysis</td><td>Month, Opening, Credits, Debits, Closing, Stress. Stress rule printed below.</td></tr>
+          <tr><td class="mono">3</td><td>Net Cash Flow Tracking</td><td>Month, Net flow, Direction, Cumulative net, Coverage %. No repeated columns.</td></tr>
+          <tr><td class="mono">4</td><td>Total Credits and Debits Summary</td><td>Channel table, purpose table, source of funds, and four lines on digital channels. Each table ties to Section 1.</td></tr>
+          <tr><td class="mono">5</td><td>Existing EMI and Loan Mapping</td><td>One row per facility. Fixed EMIs and variable facility debits on separate lines, both in the repayment total.</td></tr>
+          <tr><td class="mono">6</td><td>Recurring Financial Exposure Indicators</td><td>All debits, matched to pattern, money received from the same name, net.</td></tr>
+          <tr><td class="mono">7</td><td>Loan Repayment Tracker</td><td>The plan layout, one table, ✓ and –, one due-date column.</td></tr>
+          <tr><td class="mono">8</td><td>Cheque Return Analysis</td><td>Own cheque and mandate returns in one table. NEFT returns in a small separate table, outside the score.</td></tr>
+          <tr><td class="mono">9</td><td>Counterparty Analysis</td><td>Name variants merged. Credits and debits in separate tables, top 15 each.</td></tr>
+          <tr><td class="mono">10</td><td>Transaction Pattern Analysis</td><td>High-value and round-amount counts with the direction stated. Large credits with no stated purpose, as facts.</td></tr>
+          <tr><td class="mono">11</td><td>Tax and Statutory Payment Analysis</td><td>GST, income tax, TDS, each "Paid on date" or "Not evidenced in statement". Bank-levied GST labelled as such.</td></tr>
+          <tr><td class="mono">12</td><td>Bank-wise Analysis</td><td>One row per account.</td></tr>
+          <tr><td class="mono">13</td><td>Consolidation Scope</td><td>One line when there is a single account.</td></tr>
+          <tr><td class="mono">14</td><td>Liquidity and Balance Analysis</td><td>Monthly low, high and closing. Limit and headroom only when the limit is supplied.</td></tr>
+          <tr><td class="mono">15</td><td>Important Payment Dates Tracker</td><td>Payment, Due Date, Date Paid, Status.</td></tr>
+          <tr><td class="mono">16</td><td>Reconciliation and Data Quality Report</td><td>The six checks below, each with a pass or the difference.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="tblock">
+    <h3>Writing rules for every table</h3>
+    <div class="tw t-sm" style="margin-top:8px">
+      <table style="min-width:640px">
+        <thead><tr><th>Thing</th><th>Rule</th><th>Example</th></tr></thead>
+        <tbody>
+          <tr><td>Month label</td><td>Short month and year</td><td class="mono">Jul 2025</td></tr>
+          <tr><td>Date in a table cell</td><td>Day and month, the year comes from the column</td><td class="mono">05 Jul</td></tr>
+          <tr><td>Money</td><td>Indian grouping, whole rupees, "INR" in the header. Paise only in Section 16</td><td class="mono">11,53,90,323</td></tr>
+          <tr><td>Payment seen / none seen</td><td>✓ and –. A dash is not a missed due date</td><td class="mono">✓ &nbsp; –</td></tr>
+          <tr><td>A fact the statement does not show</td><td>"Not shown". Never a guess</td><td class="mono">Due date: Not shown</td></tr>
+          <tr><td>Status words, payment dates</td><td>Paid, Pending, Not evidenced in statement</td><td class="mono">Not evidenced in statement</td></tr>
+          <tr><td>Lender names</td><td>Add "(unverified)" until supplied</td><td class="mono">Godrej Finance …7189 (unverified)</td></tr>
+          <tr><td>Several dates in one month</td><td>First two, then "+n more". Full list in the export</td><td class="mono">05, 05 +1 more</td></tr>
+          <tr><td>One number, one home</td><td>Each total is defined once. Other sections point to it</td><td>Instalment outflow lives in Section 5</td></tr>
+          <tr><td>Tables that add up to another</td><td>A tie-out line under the table</td><td>"Ties to Section 4: difference 0"</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="cols" style="margin-top:18px">
+    <div class="panel">
+      <h3>Six checks before release (Section 16)</h3>
+      <ol style="margin:8px 0 0;padding-left:20px">
+        <li>Monthly credits and debits add to the Section 1 totals.</li>
+        <li>The channel table and the purpose table each add to Section 1.</li>
+        <li>Tracker rows add to the matching purpose line: electricity, rent, salary, loan. Salary fails today by ₹1.92L.</li>
+        <li>Loan tracker amounts add to the EMI mapping totals.</li>
+        <li>"All debits to this name" is at least "matched to pattern", and the gap is explained.</li>
+        <li>The risk score recomputes from its printed parts.</li>
+      </ol>
+    </div>
+    <div class="panel">
+      <h3>Three inputs to ask for before each run</h3>
+      <ol style="margin:8px 0 0;padding-left:20px">
+        <li><b>Sanctioned OD limit.</b> Adds the liquidity part of the score (20 of 100 weight, left out today) and a headroom line.</li>
+        <li><b>Due day for each loan,</b> from the loan schedule or NACH mandate. Fills "Actual Due Date", which is "Not shown" for nearly every row now.</li>
+        <li><b>Tax calendar.</b> GST filing type and dates, advance tax and TDS dates. Lets the tracker say Pending correctly.</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="tblock">
+    <h3>Loan Repayment Tracker, as it should look</h3>
+    <div class="tw t-sm" style="margin-top:8px">
+      <table style="min-width:760px">
+        <thead><tr><th>Counterparty</th><th>Actual Due Date</th><th class="c">Jan</th><th>Date Cleared</th><th class="c">Feb</th><th>Date Cleared</th><th class="c">Mar</th><th>Date Cleared</th></tr></thead>
+        <tbody>
+          <tr><td>Facility account 170009879732</td><td>Not shown</td><td class="c sym ok">✓</td><td class="mono">05 Jan</td><td class="c sym ok">✓</td><td class="mono">05 Feb</td><td class="c sym ok">✓</td><td class="mono">05, 05 +1 more</td></tr>
+          <tr><td>ICICI Bank …7017</td><td>10th (printed on the Sep 2025 return)</td><td class="c sym ok">✓</td><td class="mono">10 Jan</td><td class="c sym ok">✓</td><td class="mono">10 Feb</td><td class="c sym ok">✓</td><td class="mono">10 Mar</td></tr>
+          <tr><td>Aditya Birla Finance …4089 (unverified)</td><td>Not shown</td><td class="c sym ok">✓</td><td class="mono">02 Jan</td><td class="c sym ok">✓</td><td class="mono">02 Feb</td><td class="c sym ok">✓</td><td class="mono">02 Mar</td></tr>
+          <tr><td>PROMPT ELIVATORS CO</td><td>Not shown</td><td class="c sym none">–</td><td></td><td class="c sym ok">✓</td><td class="mono">28 Feb</td><td class="c sym none">–</td><td></td></tr>
+          <tr><td>AMBROSE</td><td>Not shown</td><td class="c sym none">–</td><td></td><td class="c sym none">–</td><td></td><td class="c sym ok">✓</td><td class="mono">30 Mar</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Rows and dates are from Report 2, Jan to Mar 2026. The full report repeats this for all 12 months. A dash means no payment was seen, not that a due date was missed.</p>
+  </div>
+
+  <div class="tblock">
+    <h3>Important Payment Dates Tracker, as it should look</h3>
+    <div class="tw t-sm" style="margin-top:8px">
+      <table style="min-width:640px">
+        <thead><tr><th>Payment</th><th>Due Date</th><th>Date Paid</th><th>Status</th></tr></thead>
+        <tbody>
+          <tr><td>Electricity, Jun 2026</td><td>Not shown</td><td class="mono">19 Jun 2026</td><td><span class="chip done">Paid</span></td></tr>
+          <tr><td>Salaries, Jun 2026</td><td>Not shown</td><td class="mono">02, 04, 11, 16, 18 Jun 2026</td><td><span class="chip done">Paid</span></td></tr>
+          <tr><td>Rent, Jun 2026</td><td>Not shown</td><td class="mono">17 Jun 2026</td><td><span class="chip done">Paid</span></td></tr>
+          <tr><td>Loan EMIs, Jun 2026</td><td>Not shown</td><td class="mono">02, 03, 10 Jun 2026</td><td><span class="chip done">Paid</span></td></tr>
+          <tr><td>GST</td><td>Not shown</td><td>Not shown</td><td><span class="chip neutral">Not evidenced in statement</span></td></tr>
+          <tr><td>Income tax and TDS</td><td>Not shown</td><td>Not shown</td><td><span class="chip neutral">Not evidenced in statement</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Jun 2026 rows are from Report 2, Section 15. Pending appears only when a due date is known and no payment is seen. Once the tax calendar is supplied, the GST and income tax rows can show Paid or Pending.</p>
+  </div>
+</section>
+
+<section id="next-steps">
+  <h2>Next steps</h2>
+  <ol class="steps">
+    <li><b>Decide three rules.</b> NEFT returns stay out of the score. Facility accounts count as repayments on their own line. Name variants are merged by a fixed rule.</li>
+    <li><b>Collect the three inputs:</b> sanctioned OD limit, due day per loan, tax calendar.</li>
+    <li><b>Rebuild the two trackers</b> to the layouts above.</li>
+    <li><b>Add the six checks to Section 16</b> and the unclassified-share line to page 1.</li>
+    <li><b>Re-add</b> the source-of-funds table, the large-credits table and the four digital-channel lines.</li>
+  </ol>
+</section>
+
+</div>
+
+</body></html>

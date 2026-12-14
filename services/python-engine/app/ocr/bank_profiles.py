@@ -94,6 +94,15 @@ BANK_PROFILES: dict[str, BankProfileSpec] = {
         columns=["Tran Date", "Particulars", "Debit", "Credit", "Balance"],
         confidence_threshold=0.85,
     ),
+    "KVB_V1": BankProfileSpec(
+        profile_id="KVB_V1",
+        version="1.0.0",
+        bank_name="Karur Vysya Bank",
+        identifiers=["KARUR VYSYA BANK", "KARUR VYSYA", "KVBL.CO.IN", "KVBLH", "KVBLR"],
+        date_formats=["%d-%m-%Y", "%d/%m/%Y"],
+        columns=["Transaction Date", "Value Date", "Branch", "Cheque No", "Description", "Debit", "Credit", "Balance"],
+        confidence_threshold=0.85,
+    ),
     "GENERIC_V1": BankProfileSpec(
         profile_id="GENERIC_V1",
         version="1.0.0",
@@ -116,6 +125,7 @@ IFSC_PREFIX_TO_PROFILE: dict[str, str] = {
     "IDIB": "INDIAN_BANK_V1",
     "IOBA": "IOB_V1",
     "BARB": "BOB_V1",
+    "KVBL": "KVB_V1",
 }
 
 _RE_HEADER_IFSC = re.compile(r"(?:RTGS/NEFT\s*IFSC|IFSC?(?:\s*Code)?)\s*[:\-]?\s*([A-Z]{4}0[A-Z0-9]{6})", re.IGNORECASE)
@@ -148,6 +158,10 @@ def detect_bank_profile(text: str) -> tuple[BankProfileSpec, float]:
         scores.append((15, "HDFC_V1"))
     if "TXN DATE" in header and "BRANCH" in header and "CHEQUE NO." in header:
         scores.append((12, "CANARA_V1"))
+    if "TRANS" in header and "WITHDRAWS" in header and "DEPOSIT" in header:
+        scores.append((12, "CANARA_V1"))
+    if "ACCOUNT HOLDER(S) NAME" in header and "BALANCE B/F" in header:
+        scores.append((16, "KVB_V1"))
     if "REMARKS" in header and "VALUE DATE" in header and "CHQ" in header:
         scores.append((12, "TMB_V1"))
 

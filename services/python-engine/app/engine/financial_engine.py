@@ -24,11 +24,19 @@ _BOUNDARY_LOAN_RE = re.compile(r"(?<![A-Z0-9])(?:EMI|NACH|ECS)(?![A-Z0-9])")
 # Evaluates financial purpose BEFORE generic transfer rails so "SC NEFT", "IMPS SC",
 # "IMPSCHARGE", and "REV: IMPS TRANSACTION CHARGES" never fall into Transfers & UPI.
 CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
-    ("Reversals & Refunds", ("NEFT RETURN", "ECS RETURN", "NACH RETURN", "CHQ RET", "GEFU CHQ RETURN", "-DR REV", "DR REV/", "REV : IMPS TRANSACTION", "REV: IMPS TRANSACTION", "REVERSAL", "_REFUND")),
-    ("Tax & Statutory", ("GST:CGTMSE", "GST:NESL", "GST CHARGES", "GST CHALLAN", "CGST", "SGST", "IGST", "INCOME TAX", "CBDT", "CHALLAN", "EPFO", "ESIC", "PROF TAX")),
+    ("Reversals & Refunds", ("NEFT RETURN", "RTGS-RETURN", "RTGS RETURN", "BY CLG(REJ)", "ECS RETURN", "NACH RETURN", "CHQ RET", "GEFU CHQ RETURN", "-DR REV", "DR REV/", "REV : IMPS TRANSACTION", "REV: IMPS TRANSACTION", "REVERSAL", "_REFUND")),
+    ("Tax & Statutory", ("GSTNEW", "TINNEW", "ICEGATE", "GST:CGTMSE", "GST:NESL", "GST CHARGES", "GST CHALLAN", "CGST", "SGST", "IGST", "INCOME TAX", "CBDT", "CHALLAN", "EPFO", "ESIC", "PROF TAX")),
     (
         "Bank Charges",
         (
+            "GST CHARGE",
+            "CHARGE COLLECTION",
+            "RTGS IB CHARGES",
+            "INWARD CHEQUE RETURN",
+            "IMPS CHARGES",
+            "NEFT CHARGES",
+            "ECLGS STAMP",
+            "CERSAI",
             "IMPS SC",
             "IMPSCHARGE",
             "IMPS CHRG",
@@ -81,7 +89,7 @@ CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
             "SHRIRAM",
         ),
     ),
-    ("Rent & Utilities", ("RENT", "LEASE", "ELECTRICITY", "TNEB", "BESCOM", "TATA POWER", "WATER", "BROADBAND", "AIRTEL", "JIO", "ACT FIBER")),
+    ("Rent & Utilities", ("RENT", "LEASE", "ELECTRICITY", "TANGEDCO", "TNEB", "BESCOM", "TATA POWER", "WATER", "BROADBAND", "AIRTEL", "JIO", "ACT FIBER")),
     ("Cloud & Software", ("AWS", "AMAZON WEB", "AZURE", "GOOGLE CLOUD", "GITHUB", "SAAS", "RAZORPAY", "ZOHO", "TALLY", "KARZA")),
     ("Travel & Dining", ("UBER", "OLA", "INDIGO", "IRCTC", "AIRLINE", "HOTEL", "SWIGGY", "ZOMATO", "FUEL", "PETROL", "DIESEL", "FASTAG")),
     (
@@ -90,19 +98,19 @@ CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
     ),
     ("Cash & ATM", ("CASH DEPOSIT", "CASH WITHDRAWAL", "CASH DEP", "CASH WDL", "CS CHETB", "CS VALAS", "ATM WDL", "CDM")),
     ("Cheque & Clearing", ("BY CLG", "TO CLG", "CTS ", "CHEQUE", "CHQ PAID", "CHQ ")),
-    ("Transfers & UPI", ("UPI", "NEFT", "RTGS", "IMPS", "MBANK", "INET-", "MOB-", "TRANSFER")),
+    ("Transfers & UPI", ("UPI", "NEFT", "RTGS", "IMPS", "KVBLR", "KVBLH", "AA0FOTT", "FOTT", "MBANK", "INET-", "MOB-", "TRANSFER")),
 ]
 
 CHANNEL_RULES: list[tuple[str, tuple[str, ...]]] = [
     ("UPI", ("UPI", "@OK", "@YBL", "@AXL", "@IBL")),
     ("IMPS", ("IMPS", "MBANK", "INET-IMPS", "MOB-IMPS")),
-    ("NEFT", ("NEFT",)),
-    ("RTGS", ("RTGS",)),
+    ("NEFT", ("NEFT", "KVBLH")),
+    ("RTGS", ("RTGS", "KVBLR")),
     ("Cash / ATM", ("CASH", "ATM", "CDM", "CS CHETB", "CS VALAS")),
     ("Cheque / Clearing", ("CLG:", "BY CLG", "TO CLG", "CHEQUE", "CHQ", "CTS")),
     ("Auto-Debit / NACH", ("NACH", "ECS", "AUTOPAY", "AUTO DEBIT")),
     ("Internal Transfer", ("IB OAT", "IB IFT", "OWN ACCOUNT", "CASA", "BY XFER", "TR VALAS", "EBANK TR", "FUNDS TRANSFER")),
-    ("Trade / Forex", ("E08MBAP", "IMP BILL", "FBK ")),
+    ("Trade / Forex", ("AA0FOTT", "FOTT", "E08MBAP", "IMP BILL", "FBK ")),
 ]
 
 

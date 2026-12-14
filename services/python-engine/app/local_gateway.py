@@ -40,6 +40,7 @@ from app.models import (
     FinancialAnalysisResponse,
     ValidationIssue,
 )
+from app.ocr.bank_profiles import BANK_PROFILES, IFSC_PREFIX_TO_PROFILE
 from app.ocr.extractor import extract_statement
 from app.security.waf_middleware import get_recent_waf_events, inspect_pdf_upload, resolve_client_ip
 from app.security.crypto import (
@@ -1095,6 +1096,32 @@ def admin_health(user: dict = Depends(current_user)) -> dict:
         "review_queue_documents": needs_review_docs,
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@router.get("/admin/supported-banks")
+def admin_supported_banks(user: dict = Depends(current_user)) -> list[dict]:
+    require_admin(user)
+    profile_to_ifsc = {pid: prefix for prefix, pid in IFSC_PREFIX_TO_PROFILE.items()}
+    dedicated_ids = {"HDFC_V1", "TMB_V1", "CANARA_V1"}
+    banks: list[dict] = []
+    for pid, spec in BANK_PROFILES.items():
+        if pid in dedicated_ids:
+            parser_mode = "Dedicated coordinate parser"
+        elif pid == "GENERIC_V1":
+            parser_mode = "Generic PDF / CSV / TXT fallback"
+        else:
+            parser_mode = "Universal positioned table + RapidOCR"
+        banks.append({
+            "profile_id": spec.profile_id,
+            "bank_name": spec.bank_name,
+            "version": spec.version,
+            "ifsc_prefix": profile_to_ifsc.get(pid),
+            "parser_mode": parser_mode,
+            "date_formats": spec.date_formats,
+            "columns": spec.columns,
+            "confidence_threshold": spec.confidence_threshold,
+        })
+    return banks
 
 
 @router.get("/admin/reports-usage")

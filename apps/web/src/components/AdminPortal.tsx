@@ -15,6 +15,7 @@ import {
   ManagedUser,
   Page,
   SecurityAlert,
+  SupportedBank,
   User,
 } from "../types";
 import { AuditRow, Badge, Metadata, Metric, Step } from "./Shared";
@@ -68,6 +69,7 @@ export function AdminPortal({
   const [archiveFiles, setArchiveFiles] = useState<ArchiveFile[]>([]);
   const [archiveRequests, setArchiveRequests] = useState<ArchiveRequest[]>([]);
   const [alerts, setAlerts] = useState<SecurityAlert[]>([]);
+  const [supportedBanks, setSupportedBanks] = useState<SupportedBank[]>([]);
   const [busy, setBusy] = useState(false);
 
   // Filters & local modals
@@ -115,13 +117,14 @@ export function AdminPortal({
 
   async function loadExtendedAdminData() {
     try {
-      const [h, u, s, l, inv, al] = await Promise.all([
+      const [h, u, s, l, inv, al, sb] = await Promise.all([
         api("/local/admin/health").then((r) => r.json()),
         api("/local/admin/reports-usage").then((r) => r.json()),
         api("/local/admin/sessions").then((r) => r.json()),
         api("/local/admin/ledger").then((r) => r.json()),
         api("/local/admin/invoices").then((r) => r.json()),
         api("/local/admin/alerts").then((r) => r.json()),
+        api("/local/admin/supported-banks").then((r) => r.json()),
       ]);
       setHealth(h);
       setUsageRows(u.companies || []);
@@ -130,6 +133,7 @@ export function AdminPortal({
       setLedger(l);
       setInvoices(inv);
       setAlerts(al);
+      setSupportedBanks(sb);
 
       if (hasPerm("file_access")) {
         const f = await api("/local/admin/files").then((r) => r.json());
@@ -785,6 +789,50 @@ export function AdminPortal({
               )}
             </section>
           </div>
+
+          <section className="panel" style={{ marginTop: 18 }}>
+            <div className="panel-heading">
+              <div>
+                <h2>Supported banks &amp; OCR profiles</h2>
+                <p>Live statement parsers registered in the Python extraction engine ({supportedBanks.length} profiles)</p>
+              </div>
+              <Badge label={`${supportedBanks.filter((b) => b.profile_id !== "GENERIC_V1").length} named banks + fallback`} tone="blue" />
+            </div>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Bank name</th>
+                    <th>Profile ID</th>
+                    <th>IFSC prefix</th>
+                    <th>Parser type</th>
+                    <th>Date formats</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {supportedBanks.map((bank) => (
+                    <tr key={bank.profile_id}>
+                      <td><strong>{bank.bank_name}</strong></td>
+                      <td><code>{bank.profile_id}</code></td>
+                      <td>{bank.ifsc_prefix ? <code>{bank.ifsc_prefix}</code> : <span className="muted">—</span>}</td>
+                      <td>
+                        <Badge
+                          label={bank.parser_mode}
+                          tone={bank.parser_mode.startsWith("Dedicated") ? "green" : bank.profile_id === "GENERIC_V1" ? "amber" : "blue"}
+                        />
+                      </td>
+                      <td className="muted" style={{ fontSize: 12 }}>{bank.date_formats.join(", ")}</td>
+                    </tr>
+                  ))}
+                  {!supportedBanks.length && (
+                    <tr>
+                      <td colSpan={5} className="muted">Loading supported bank profiles...</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </>
       )}
 
