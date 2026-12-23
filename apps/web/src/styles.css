@@ -2079,32 +2079,170 @@ button {
 
 .claude-split-grid {
   display: grid;
-  grid-template-columns: minmax(310px, 0.95fr) minmax(360px, 1.25fr);
-  gap: 12px;
+  grid-template-columns: minmax(340px, 0.85fr) minmax(440px, 1.35fr);
+  gap: 14px;
   align-items: stretch;
+  height: calc(100vh - 152px);
+  min-height: 580px;
+  width: 100%;
+  min-width: 0;
 }
 
 .claude-chat-pane,
 .claude-pdf-pane {
   display: flex;
   flex-direction: column;
-  min-height: 600px;
-  max-height: 760px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 14px 16px;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.claude-chat-pane .chat-header-strip {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0 0 10px;
+  background: transparent;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.claude-chat-pane .chat-header-strip > div {
+  min-width: 0;
+}
+
+.claude-chat-pane .chat-header-strip strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .claude-chat-stream {
   flex: 1;
-  overflow: auto;
-  margin: 10px 0;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin: 12px 0;
   padding-right: 4px;
+}
+
+.claude-chat-pane .chat-bubble.assistant {
+  border: 0;
+  border-radius: 0;
+  padding: 2px 0 6px;
+  background: transparent;
+  min-width: 0;
+}
+
+.claude-chat-pane .chat-bubble.user {
+  max-width: 88%;
+  padding: 10px 14px;
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.claude-chat-pane .report-summary-card {
+  margin-top: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+
+.claude-chat-pane .report-summary-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.claude-chat-pane .report-summary-grid > div {
+  min-width: 0;
+  padding: 9px 11px;
+  overflow: hidden;
+}
+
+.claude-chat-pane .report-summary-grid strong {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.claude-chat-pane .prompt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.claude-chat-pane .prompt-chip {
+  text-align: left;
+  font-size: 11.5px;
+  padding: 6px 10px;
+  line-height: 1.35;
+}
+
+.claude-chat-pane .chat-composer {
+  position: static;
+  flex-shrink: 0;
+  padding: 5px 5px 5px 10px;
+  box-shadow: none;
+  min-width: 0;
+}
+
+.claude-chat-pane .chat-composer input {
+  min-width: 0;
+  font-size: 13px;
+}
+
+.claude-pdf-pane .report-download-bar {
+  margin: 0 0 10px;
+  padding: 0 0 10px;
+  border-top: 0;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.claude-pdf-pane .report-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.claude-pdf-pane .report-mode-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.claude-pdf-pane .report-mode-control select {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.claude-pdf-pane .primary-button,
+.claude-pdf-pane .secondary-button {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .pdf-embed-frame {
   flex: 1;
   width: 100%;
-  min-height: 530px;
+  min-height: 0;
+  height: 100%;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg-subtle);
 }
 

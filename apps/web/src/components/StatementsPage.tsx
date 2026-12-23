@@ -460,46 +460,58 @@ export function StatementsPage(props: StatementsPageProps) {
 
         {/* RIGHT PANE: Embedded PDF Report Viewer & Downloads */}
         <section className="panel claude-pdf-pane">
-          <div className="report-download-bar" style={{ marginBottom: 10 }}>
+          <div className="report-download-bar">
             <label className="report-mode-control">
-              Report format
+              Format
               <select value={reportMode} onChange={(e) => setReportMode(e.target.value as ReportMode)}>
                 <option value="executive">Executive Report</option>
                 <option value="credit">Credit Assessment</option>
                 <option value="forensic">Forensic Audit</option>
               </select>
             </label>
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() =>
-                void downloadWithAuth(
-                  api,
-                  reportUrl,
-                  `${selected!.filename.replace(/\.[^.]+$/, "")}-${reportMode}-report.pdf`
-                )
-              }
-            >
-              Download PDF
-            </button>
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() =>
-                void downloadWithAuth(
-                  api,
-                  selected!.analysis_id
-                    ? `/local/analyses/${selected!.analysis_id}/report?format=xlsx`
-                    : `/local/statements/${selected!.id}/report?format=xlsx`,
-                  `${selected!.filename.replace(/\.[^.]+$/, "")}-report.xlsx`
-                )
-              }
-            >
-              Excel
-            </button>
-            <button type="button" className="secondary-button" onClick={exportCsv}>
-              CSV
-            </button>
+            <div className="report-toolbar-actions">
+              {pdfPreviewUrl && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => window.open(pdfPreviewUrl, "_blank", "noopener,noreferrer")}
+                  title="Open full report in new tab"
+                >
+                  Open ↗
+                </button>
+              )}
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() =>
+                  void downloadWithAuth(
+                    api,
+                    reportUrl,
+                    `${selected!.filename.replace(/\.[^.]+$/, "")}-${reportMode}-report.pdf`
+                  )
+                }
+              >
+                Download PDF
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() =>
+                  void downloadWithAuth(
+                    api,
+                    selected!.analysis_id
+                      ? `/local/analyses/${selected!.analysis_id}/report?format=xlsx`
+                      : `/local/statements/${selected!.id}/report?format=xlsx`,
+                    `${selected!.filename.replace(/\.[^.]+$/, "")}-report.xlsx`
+                  )
+                }
+              >
+                Excel
+              </button>
+              <button type="button" className="secondary-button" onClick={exportCsv}>
+                CSV
+              </button>
+            </div>
           </div>
 
           {pdfPreviewLoading ? (
@@ -509,7 +521,7 @@ export function StatementsPage(props: StatementsPageProps) {
           ) : pdfPreviewUrl ? (
             <iframe
               className="pdf-embed-frame"
-              src={pdfPreviewUrl}
+              src={`${pdfPreviewUrl}#navpanes=0&view=FitH&toolbar=1`}
               title={`BankIntel ${reportMode} PDF Report`}
             />
           ) : (
