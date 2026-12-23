@@ -171,9 +171,10 @@ def _monthly_chart(analysis: FinancialAnalysisResponse, width: float, font_reg: 
     drawing = Drawing(width, 138)
     chart = VerticalBarChart()
     chart.x, chart.y, chart.width, chart.height = 42, 24, width - 57, 98
+    # 1 INR lakh = 100,000 INR = 10,000,000 paise (1e7)
     chart.data = [
-        [m.credits_paise / 100_000 for m in analysis.monthly_cash_flow],
-        [m.debits_paise / 100_000 for m in analysis.monthly_cash_flow],
+        [m.credits_paise / 10_000_000 for m in analysis.monthly_cash_flow],
+        [m.debits_paise / 10_000_000 for m in analysis.monthly_cash_flow],
     ]
     chart.categoryAxis.categoryNames = [date.fromisoformat(m.month + "-01").strftime("%b") for m in analysis.monthly_cash_flow]
     chart.categoryAxis.labels.fontName = font_reg
@@ -181,16 +182,31 @@ def _monthly_chart(analysis: FinancialAnalysisResponse, width: float, font_reg: 
     chart.categoryAxis.labels.dy = -4
     chart.valueAxis.labels.fontName = font_reg
     chart.valueAxis.labels.fontSize = 6
-    chart.valueAxis.labelTextFormat = "%.0f"
     chart.valueAxis.valueMin = 0
     maximum = max([1.0] + chart.data[0] + chart.data[1])
-    if maximum <= 250:
+    raw_step = maximum / 4.0
+    if raw_step <= 1:
+        step = 1
+    elif raw_step <= 2.5:
+        step = 2
+    elif raw_step <= 5:
+        step = 5
+    elif raw_step <= 12:
+        step = 10
+    elif raw_step <= 25:
+        step = 25
+    elif raw_step <= 55:
         step = 50
-    elif maximum <= 600:
+    elif raw_step <= 120:
         step = 100
-    else:
+    elif raw_step <= 250:
         step = 250
-    top = max(200, ((int(maximum) // step) + 1) * step) if maximum <= 250 else ((int(maximum) // step) + 1) * step
+    elif raw_step <= 550:
+        step = 500
+    else:
+        step = max(500, int((raw_step + 499) // 500) * 500)
+    top = max(step * 4, int((maximum + step - 0.0001) // step + 1) * step)
+    chart.valueAxis.labelTextFormat = "%.0f"
     chart.valueAxis.valueMax = top
     chart.valueAxis.valueStep = step
     chart.bars[0].fillColor = GREEN
@@ -276,13 +292,13 @@ def generate_analysis_pdf(
     files = ", ".join(escape(name) for name in document_names) or "Uploaded bank statement"
     display_name = (bank_metadata.account_holder if bank_metadata and bank_metadata.account_holder else company_name) or company_name
 
-    # Header & Account Metadata Grid
+    # Header & Account Metadata Grid (compact spacing matching better rep.pdf)
     report_date_str = date.today().strftime("%d %b %Y")
     story += [
-        P(mode_titles[report_mode].upper() + f"  |  GENERATED {report_date_str.upper()}", "eyebrow"),
+        P(mode_titles[report_mode].upper() + f"  |  {report_date_str.upper()}", "eyebrow"),
         P("Financial analysis report", "title"),
         P(f"{escape(display_name)}  |  {files}", "subtitle"),
-        Spacer(1, 7),
+        Spacer(1, 5),
     ]
     metadata = [
         ("BANK", bank_metadata.bank_name if bank_metadata and bank_metadata.bank_name else "Not detected"),
@@ -294,7 +310,7 @@ def generate_analysis_pdf(
         ("ACCOUNT HOLDER", display_name),
         ("RECONCILIATION", "Balances reconcile (INR 0.00)" if analysis.reconciled else ("Not applicable" if not analysis.balance_reconciliation_available else "Review required")),
     ]
-    meta_cells = [P(f"<font color='#66788A' size='6'><b>{escape(label)}</b></font><br/><font color='#243447' size='7.5'>{escape(str(value))}</font>", "body") for label, value in metadata]
+    meta_cells = [P(f"<font color='#66788A' size='5.8'><b>{escape(label)}</b></font><br/><font color='#243447' size='7.2'>{escape(str(value))}</font>", "body") for label, value in metadata]
     meta_tbl = Table([meta_cells[:4], meta_cells[4:]], colWidths=[doc.width / 4] * 4)
     meta_tbl.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), PALE),
@@ -302,68 +318,51 @@ def generate_analysis_pdf(
         ("INNERGRID", (0, 0), (-1, -1), 0.45, BORDER),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-        ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]))
-    story += [meta_tbl, Spacer(1, 6)]
+    story += [meta_tbl, Spacer(1, 5)]
 
-    # Prominent Hero Risk Score Banner (Item 1: Dual score when OD limit missing + Band edges)
+    # Prominent Single Hero Risk Score Banner (matches better rep.pdf layout with dual OD score)
     score, exact_sum, risk = metrics["risk_score"], metrics["risk_exact_sum"], metrics["risk_label"]
     score_ex, exact_ex, risk_ex = metrics["risk_score_ex_liquidity"], metrics["risk_exact_ex_liquidity"], metrics["risk_label_ex_liquidity"]
     risk_color = GREEN if risk == "Low" else colors.HexColor("#A56B19") if risk == "Moderate" else RED
     is_od = metrics["is_od_account"]
     score_note_txt = (
-        f"<b>Ex-Liquidity (5-part score): {score_ex}/100 ({risk_ex}, {exact_ex:.2f})</b> vs With Liquidity (25% wt): {score}/100 ({exact_sum:.2f}). "
-        f"Liquidity adds {metrics['risk_dimensions_detailed'][0][1] * metrics['risk_dimensions_detailed'][0][2] / 100:.2f} pts because an OD/OCC account sits overdrawn below INR 50k by design. "
-        f"When sanctioned limit arrives, liquidity scores days above 90% utilisation. <b>Bands:</b> 0–29 Low | 30–59 Moderate | 60–100 Elevated. Heuristic extraction conf: {metrics['data_confidence']}%."
+        f"<b>Top driver:</b> {escape(metrics['top_risk_driver'])}. "
+        f"<b>Ex-OD 5-part score:</b> {score_ex}/100 ({risk_ex}, {exact_ex:.2f}). "
+        f"Bands: 0–29 Low | 30–59 Moderate | 60–100 Elevated. "
+        f"NEFT returns ({metrics['neft_return_count']}) excluded. Extraction conf: {metrics['data_confidence']}%."
         if is_od
-        else f"<b>Top driver:</b> {escape(metrics['top_risk_driver'])}. <b>Bands:</b> 0–29 Low | 30–59 Moderate | 60–100 Elevated. NEFT returns ({metrics['neft_return_count']}) excluded. Extraction conf: {metrics['data_confidence']}%."
+        else f"<b>Top driver:</b> {escape(metrics['top_risk_driver'])}. Bands: 0–29 Low | 30–59 Moderate | 60–100 Elevated. NEFT returns ({metrics['neft_return_count']}) excluded. Extraction conf: {metrics['data_confidence']}%."
     )
     score_tbl = Table([[
         P(f"{score}<font size='9'> / 100</font>", "score"),
         P(
-            f"OBSERVED RISK (WITH OD)<br/><font size='9.5'><b>{risk} (Provisional)</b></font><br/>"
-            + (f"<font size='7'>Ex-OD 5-part: <b>{score_ex}/100 ({risk_ex})</b></font>" if is_od else f"<font size='6.5'>Unrounded sum: {exact_sum:.2f}</font>"),
+            f"OBSERVED FINANCIAL RISK<br/><font size='9.5'><b>{risk} (Provisional)</b></font><br/>"
+            f"<font size='6.4'>Unrounded sum: {exact_sum:.2f}</font>",
             "score_label",
         ),
         P(score_note_txt, "score_note"),
-    ]], colWidths=[84, 134, doc.width - 218])
+    ]], colWidths=[80, 134, doc.width - 214])
     score_tbl.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), risk_color),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("LINEBEFORE", (1, 0), (1, 0), 0.5, colors.white),
         ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-    ]))
-    story.append(score_tbl)
-
-    # Item 11: Inputs Needed to Complete Assessment moved prominently to Page 1
-    inputs_box = Table([[
-        P(
-            "<b>Inputs needed to remove 'Provisional' & fill missing fields:</b> "
-            "(1) Sanctioned OD/OCC limit (replaces 12 'Not supplied' cells and enables 90% utilisation scoring); "
-            "(2) Due day per loan schedule (fills Section 7 due dates); "
-            "(3) Business GST (GSTR-3B) & TDS challan calendar (resolves Section 11/15 compliance evidence gap).",
-            "small",
-        )
-    ]], colWidths=[doc.width])
-    inputs_box.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), PALE),
-        ("BOX", (0, 0), (-1, -1), 0.55, BORDER),
-        ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
     ]))
     story.extend([
-        Spacer(1, 4),
-        inputs_box,
+        score_tbl,
+        Spacer(1, 2),
         P(
-            f"Attribution transparency: Unattributed / non-trade credits = <b>{metrics['unattributed_credit_share']:.1%}</b> of credits; "
-            f"unattributed masked IMPS / general debits = <b>{metrics['unattributed_debit_share']:.1%}</b> of debits (itemized in Section 4).",
+            f"Attribution transparency: Unattributed / non-trade credits account for <b>{metrics['unattributed_credit_share']:.1%}</b> of total credits and "
+            f"unattributed general / masked IMPS debits account for <b>{metrics['unattributed_debit_share']:.1%}</b> of total debits across the strict period.",
             "small",
         ),
     ])
 
     # =========================================================================
-    # SECTION 1: Executive Dashboard Summary (12 clean non-overflowing cards: 4 x 3 grid)
+    # SECTION 1: Executive Dashboard Summary (clean 3 x 3 grid matching better rep.pdf)
     # =========================================================================
     open_dt_lbl = metrics["period_start"].strftime("%d %b %Y").upper() if metrics.get("period_start") else (_date_label(strict_txns[0].txn_date).upper() if strict_txns else "START")
     close_dt_lbl = metrics["period_end"].strftime("%d %b %Y").upper() if metrics.get("period_end") else (_date_label(strict_txns[-1].txn_date).upper() if strict_txns else "END")
@@ -376,27 +375,27 @@ def generate_analysis_pdf(
         (f"A. CLOSING BALANCE ({close_dt_lbl})", _inr_whole(strict_analysis.closing_balance_paise, True) if analysis.balance_reconciliation_available else "Not combined"),
         ("FIXED EMIs + FACILITY DEBITS", _inr_whole(metrics['fixed_emi_paise'] + metrics['facility_debit_paise'], True)),
         (f"CALENDAR AVG EOD ({metrics['day_count']} DAYS)", _inr_whole(metrics["average_daily_balance_paise"], True)),
-        ("LOWEST BALANCE (INTRADAY)", _inr_whole(metrics["lowest_balance_paise"], True)),
-        ("PEAK BALANCE (INTRADAY)", _inr_whole(metrics["peak_balance_paise"], True)),
-        ("EX-LIQUIDITY 5-PART RISK", f"{score_ex} / 100 ({risk_ex})"),
-        ("NEFT RETURNS / OWN BOUNCES", f"{metrics['neft_return_count']} NEFT / {metrics['own_bounce_count']} Own"),
-        ("UNATTRIBUTED CR / DR SHARE", f"{metrics['unattributed_credit_share']:.1%} Cr / {metrics['unattributed_debit_share']:.1%} Dr"),
+        ("LOWEST / PEAK BALANCE (INTRADAY)", f"{_inr_whole(metrics['lowest_balance_paise'], True)} / {_inr_whole(metrics['peak_balance_paise'], True)}"),
+        ("NEFT RETURNS / OWN BOUNCES", f"{metrics['neft_return_count']} NEFT (excluded) / {metrics['own_bounce_count']} Own"),
     ]
     card_w = (doc.width - 12) / 3
     card_rows = []
     for start in range(0, len(cards), 3):
         row = []
         for label, value in cards[start:start + 3]:
-            cell = Table([[P(escape(label), "card_label")], [P(escape(value), "card_value")]], colWidths=[card_w])
+            val_style = style["card_value"]
+            if len(value) > 26:
+                val_style = ParagraphStyle("BIcardValSm", parent=style["card_value"], fontSize=8.3, leading=10.2)
+            cell = Table([[P(escape(label), "card_label")], [Paragraph(escape(value), val_style)]], colWidths=[card_w])
             cell.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, -1), PALE), ("BOX", (0, 0), (-1, -1), 0.65, BORDER),
                 ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-                ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 3.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
             ]))
             row.append(cell)
         card_rows.append(row)
     cards_tbl = Table(card_rows, colWidths=[card_w] * 3, hAlign="LEFT")
-    cards_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+    cards_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5)]))
     story.append(cards_tbl)
 
     if subsequent_txns:
@@ -411,35 +410,13 @@ def generate_analysis_pdf(
         sub_desc = "; ".join(f"{escape(t.description_raw or t.description_masked)} ({_inr(t.debit_paise or t.credit_paise)}, posted {_date_label(t.txn_date)})" for t in subsequent_txns)
         story.append(KeepTogether([
             sub_tbl,
-            Spacer(1, 3),
+            Spacer(1, 2),
             P(f"Summary B bridge: {sub_desc}. Strict period closes at {_inr(strict_analysis.closing_balance_paise)} on {close_dt_lbl} prior to post-period capitalization to {_inr(analysis.closing_balance_paise)}.", "small"),
         ]))
 
-    # Item 5: 6-line Changes since rules v2.0 box
-    changes_box = Table([[
-        P(
-            "<b>Changes since rules v2.0 (v2.1 audit methodology):</b><br/>"
-            "1. Strict reporting cutoff isolates post-period capitalization/charges into Summary B, aligning closing balance &amp; net flow.<br/>"
-            "2. Unified Fixed EMIs across Sections 1, 4, 5, 7 &amp; 15 (mandate-return fees kept in Bank Charges; Re 1 verification token isolated).<br/>"
-            "3. Counterparty spelling variants merged deterministically; Top 15 lists rank Trade parties only and separate Masked IMPS handles.<br/>"
-            "4. Outward NEFT returns (returned by recipient banks) excluded from borrower bounce risk; NBFC disbursements reconciled from Party 'Loan' transfers.<br/>"
-            "5. Compliance held at 50 (Evidence gap) when 0 direct GST/TDS/ITR challans appear — bank-fee GST flagged outside score.<br/>"
-            "6. Dual Risk Score prints Ex-Liquidity (5-part) alongside Liquidity-included score because OD balances sit negative by design.",
-            "table_small",
-        )
-    ]], colWidths=[doc.width])
-    changes_box.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), PALE),
-        ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
-        ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-    ]))
-    story.extend([Spacer(1, 5), changes_box])
-
     # =========================================================================
-    # SECTION 2: Month-wise Credit / Debit Analysis (KeepTogether with stress note)
+    # SECTION 2: Month-wise Credit / Debit Analysis (Kept together with heading + stress note)
     # =========================================================================
-    story.append(P("Section 2  |  Month-wise credit and debit analysis (Strict reporting period)", "section"))
     monthly_detail = [[P(t, "thead") for t in ("Month", "Opening (INR)", "Credits (INR)", "Debits (INR)", "Closing (INR)", "Stress")]]
     txns_by_month: dict[str, list[ExtractedTransaction]] = defaultdict(list)
     for txn in strict_txns:
@@ -459,8 +436,9 @@ def generate_analysis_pdf(
             P(stress, "table_small"),
         ])
     md_tbl = Table(monthly_detail, colWidths=[64, 90, 90, 90, 90, doc.width - 424], repeatRows=1, hAlign="LEFT")
-    md_tbl.setStyle(_table_style())
+    md_tbl.setStyle(_table_style(extra_cmds=[("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5)]))
     story.append(KeepTogether([
+        P("Section 2  |  Month-wise credit and debit analysis (Strict reporting period)", "section"),
         md_tbl,
         P("Stress rule (net monthly flow): Better than -INR 5,00,000 = Stable  |  -INR 5,00,000 to -INR 10,00,000 = Stressed  |  Worse than -INR 10,00,000 = Critical. Ties to Section 1 strictly (diff 0).", "small"),
     ]))
@@ -468,7 +446,7 @@ def generate_analysis_pdf(
     # =========================================================================
     # SECTION 3: Net Cash Flow Tracking (+ Fact Row excluding June 24 INR 35L credit)
     # =========================================================================
-    story.append(P("Section 3  |  Net cash flow tracking", "section"))
+    sec3_heading = P("Section 3  |  Net cash flow tracking", "section")
     cash_rows = [[P(t, "thead") for t in ("Month", "Net flow (INR)", "Direction", "Cumulative net (INR)", "Coverage % (Cr/Dr)")]]
     cum_net = 0
     for month in strict_analysis.monthly_cash_flow:
@@ -491,7 +469,7 @@ def generate_analysis_pdf(
             sam_35 = sum(t.credit_paise for t in txns_by_month.get("2026-06", []) if "SAMRDDHI" in (t.description_raw or "").upper() and t.credit_paise >= 3_000_000_00)
             if sam_35:
                 jun_fact = f"June 2026 fact note: Net flow ({_inr_whole(m_obj.net_paise, True)}) includes a single {_inr_whole(sam_35, True)} credit on 24 Jun 2026 (SAMRDDHI ADVISORS); excluding this one-off credit, June 2026 net flow is {_inr_whole(m_obj.net_paise - sam_35, True)}."
-    sec3_items = [cash_tbl]
+    sec3_items = [sec3_heading, cash_tbl]
     if jun_fact:
         sec3_items.append(P(jun_fact, "small"))
     story.append(KeepTogether(sec3_items))
@@ -1003,9 +981,15 @@ def generate_analysis_pdf(
             pay_rows.append([P(escape(label), "table_small"), P("Not shown", "table_small"), P(f"0 / {len(all_period_months)}", "table_small"), P("-", "table_small"), P("Not evidenced in statement", "table_small")])
     pay_tbl = Table(pay_rows, colWidths=[116, 72, 48, doc.width - 322, 86], repeatRows=1, hAlign="LEFT")
     pay_tbl.setStyle(_table_style())
+    fixed_emi_cnt = metrics.get("purpose_rows", {}).get("Fixed Loan EMIs (NACH/TIIC)", (0, 0, 0, 0, 0))[2]
     story.append(KeepTogether([
         pay_tbl,
-        P("Uses strict status taxonomy (Paid [X/N months] / Pending [only if due date established] / Not evidenced). Electricity, Salaries, Rent, Loan EMIs (50 rows, INR 28,87,291), and OD Interest reconcile 100% (INR 0.00 variance) to Section 4 & Section 5.", "small"),
+        P(
+            f"Uses strict status taxonomy (Paid [X/N months] / Pending [only if due date established] / Not evidenced). "
+            f"Electricity, Salaries, Rent, Loan EMIs ({fixed_emi_cnt} rows, {_inr_whole(metrics['fixed_emi_paise'], True)}), "
+            f"and OD Interest reconcile 100% (INR 0.00 variance) to Section 4 &amp; Section 5.",
+            "small",
+        ),
     ]))
 
     # =========================================================================
@@ -1035,6 +1019,17 @@ def generate_analysis_pdf(
         story.append(P("AI pattern explanation", "section"))
         story.append(P(escape(ai_insight).replace("\n", "<br/>"), "body"))
 
-    story += [Spacer(1, 6), P("This report presents deterministic calculations verified against the canonical ledger. Obtain sanctioned OD limits, loan schedules, and statutory filings prior to credit decisions.", "small")]
+    story += [
+        Spacer(1, 5),
+        P(
+            "<b>Inputs needed to remove 'Provisional' status:</b> "
+            "(1) Sanctioned OD/OCC limit (enables 90% utilisation scoring); "
+            "(2) Due day per loan schedule (fills Section 7 due dates); "
+            "(3) Business GST (GSTR-3B) &amp; TDS challan calendar (resolves Section 11/15 compliance evidence gap).",
+            "small",
+        ),
+        Spacer(1, 3),
+        P("This report presents deterministic calculations verified against the canonical ledger. Obtain sanctioned OD limits, loan schedules, and statutory filings prior to credit decisions.", "small"),
+    ]
     doc.build(story, onFirstPage=_header_footer(display_name, font_reg, font_bold, report_date_str), onLaterPages=_header_footer(display_name, font_reg, font_bold, report_date_str))
     return out.getvalue()
