@@ -1,69 +1,72 @@
-version: "3.9"
-
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: bankintel
-      POSTGRES_USER: bankintel_admin
-      POSTGRES_PASSWORD: bankintel_dev_password
-    ports:
-      - "5432:5432"
+      POSTGRES_DB: "${POSTGRES_DB:-bankintel}"
+      POSTGRES_USER: "${POSTGRES_USER:-bankintel_admin}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./infra/sql/001_init_rls.sql:/docker-entrypoint-initdb.d/001_init_rls.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U bankintel_admin -d bankintel"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bankintel_admin} -d ${POSTGRES_DB:-bankintel}"]
       interval: 5s
       timeout: 5s
       retries: 10
-
-  python-engine:
-    build:
-      context: ./services/python-engine
-    environment:
-      PORT: "8000"
-      SERVICE_HMAC_SECRET: "${SERVICE_HMAC_SECRET:-dev_internal_service_hmac_secret_change_in_prod}"
-      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
-      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-2.5-flash}"
-    ports:
-      - "8000:8000"
     networks:
       - internal
 
-  api:
+  bankintel:
     build:
-      context: ./services/api
+      context: .
+      dockerfile: services/python-engine/Dockerfile
+    restart: unless-stopped
     environment:
-      PORT: "4000"
-      DB_DRIVER: "postgres"
-      DATABASE_URL: "postgres://bankintel_admin:bankintel_dev_password@postgres:5432/bankintel"
-      PYTHON_ENGINE_URL: "http://python-engine:8000"
-      JWT_SECRET: "${JWT_SECRET:-dev_jwt_secret_change_in_production_32chars_min}"
-      FIELD_ENCRYPTION_KEY: "${FIELD_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}"
-      LICENSE_HMAC_SECRET: "${LICENSE_HMAC_SECRET:-dev_license_hmac_secret_change_in_prod}"
-      SERVICE_HMAC_SECRET: "${SERVICE_HMAC_SECRET:-dev_internal_service_hmac_secret_change_in_prod}"
+      APP_ENV: "production"
+      LOCAL_WORKSPACE_ENABLED: "true"
+      SERVE_WEB_DIST: "true"
+      SEED_DEMO_ACCOUNTS: "false"
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      DB_DRIVER: "${DB_DRIVER:-sqlite}"
+      SQLITE_PATH: "/data/bankintel.db"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-bankintel_admin}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bankintel}"
+      LOCAL_SESSION_SECRET: "${LOCAL_SESSION_SECRET:?Set strong LOCAL_SESSION_SECRET (>= 24 chars)}"
+      SERVICE_HMAC_SECRET: "${SERVICE_HMAC_SECRET:?Set strong SERVICE_HMAC_SECRET}"
+      FIELD_ENCRYPTION_KEY: "${FIELD_ENCRYPTION_KEY:?Set strong FIELD_ENCRYPTION_KEY}"
+      BOOTSTRAP_ADMIN_EMAIL: "${BOOTSTRAP_ADMIN_EMAIL:-}"
+      BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      ANTHROPIC_MODEL: "${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}"
+      DEFAULT_BILLING_MODE: "${DEFAULT_BILLING_MODE:-annual_subscription}"
+      DEFAULT_ANNUAL_PRICE_PAISE: "${DEFAULT_ANNUAL_PRICE_PAISE:-15000000}"
+      DEFAULT_TRIAL_LIMIT: "${DEFAULT_TRIAL_LIMIT:-3}"
+      RAW_RETENTION_DAYS: "7"
+      ARCHIVE_RETENTION_DAYS: "7"
+      PURGE_INTERVAL_SECONDS: "86400"
+      RAZORPAY_KEY_ID: "${RAZORPAY_KEY_ID:-}"
+      RAZORPAY_KEY_SECRET: "${RAZORPAY_KEY_SECRET:-}"
+      RAZORPAY_WEBHOOK_SECRET: "${RAZORPAY_WEBHOOK_SECRET:-}"
     ports:
-      - "4000:4000"
+      - "8000:8000"
+    volumes:
+      - app_data:/data
     depends_on:
       postgres:
         condition: service_healthy
-      python-engine:
-        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     networks:
       - internal
       - default
 
-  web:
-    build:
-      context: ./apps/web
-    ports:
-      - "5173:5173"
-    depends_on:
-      - api
-
 volumes:
   pg_data:
+  app_data:
 
 networks:
   internal:

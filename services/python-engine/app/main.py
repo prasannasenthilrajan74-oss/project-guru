@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 import hmac
 import hashlib
 import logging
@@ -32,7 +34,12 @@ from app.models import (
     FinancialAnalysisResponse,
 )
 from app.ocr.extractor import extract_statement
-from app.local_gateway import initialize_local_gateway, router as local_router
+from app.local_gateway import (
+    RAW_RETENTION_DAYS,
+    initialize_local_gateway,
+    purge_expired_raw_data,
+    router as local_router,
+)
 from app.security.crypto import is_using_dev_fallback_key
 from app.security.waf_middleware import BankIntelWAFMiddleware, inspect_pdf_upload
 
@@ -46,9 +53,38 @@ if os.getenv("APP_ENV", "development").lower() == "production":
     if is_using_dev_fallback_key():
         logger.warning("SECURITY WARNING: Set a strong FIELD_ENCRYPTION_KEY in production.")
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """Run daily 7-day permanent deletion sweep in the background while server is running."""
+    stop_event = asyncio.Event()
+
+    async def _daily_purge_loop() -> None:
+        interval = max(300, int(os.getenv("PURGE_INTERVAL_SECONDS", "86400")))
+        while not stop_event.is_set():
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=interval)
+                break
+            except asyncio.TimeoutError:
+                try:
+                    purge_expired_raw_data(days=RAW_RETENTION_DAYS)
+                except Exception as exc:
+                    logger.warning("Scheduled 7-day purge failed: %s", exc)
+
+    task = None
+    if os.getenv("LOCAL_WORKSPACE_ENABLED", "").lower() in {"1", "true", "yes"}:
+        task = asyncio.create_task(_daily_purge_loop())
+    try:
+        yield
+    finally:
+        stop_event.set()
+        if task is not None:
+            task.cancel()
+
+
 app = FastAPI(
     title="BankIntel Processing, Admin & AI Privacy Gateway",
     version="1.0.0",
+    lifespan=_lifespan,
     docs_url=None if os.getenv("APP_ENV") == "production" else "/docs",
     redoc_url=None if os.getenv("APP_ENV") == "production" else "/redoc",
 )
@@ -60,10 +96,12 @@ allowed_origins = [
     ).split(",")
     if origin.strip()
 ]
+allowed_origin_regex = os.getenv("WEB_ALLOWED_ORIGIN_REGEX", "").strip() or None
 app.add_middleware(BankIntelWAFMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
+    allow_origin_regex=allowed_origin_regex,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Client-Type", "X-MFA-Code"],
 )

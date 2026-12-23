@@ -147,10 +147,10 @@ def answer_finance_question(req: ChatbotRequest, gateway: PrivacyGateway | None 
     context_text = gw.build_safe_analysis_payload(safe_summary, [])
     full_prompt = f"{context_text}\n\nCustomer Question: {safe_question}"
 
-    if gw.provider.name == "gemini":
+    if gw.provider.name == "anthropic_claude":
         try:
             ans, tokens = gw.provider.generate(system_prompt, full_prompt)
-            provider_name = "gemini"
+            provider_name = "anthropic_claude"
         except Exception:
             ans, tokens = _deterministic_qa(safe_question, safe_summary)
             provider_name = "constrained_local_gateway"
@@ -165,7 +165,7 @@ def answer_finance_question(req: ChatbotRequest, gateway: PrivacyGateway | None 
         disclaimer=DISCLAIMER,
         provider=provider_name,
         tokens_used=tokens,
-        estimated_cost_inr=round(tokens * 0.0001, 4),
+        estimated_cost_inr=round(tokens * 0.0003, 4),
         masked_prompt_preview=full_prompt[:400],
     )
 

@@ -39,6 +39,7 @@ def _insert_statement(db: sqlite3.Connection, owner_id: str, company_id: str, fi
 
 
 def _client_for(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEED_DEMO_ACCOUNTS", "true")
     monkeypatch.setattr(local_gateway, "DB_PATH", tmp_path / "rbac.sqlite")
     local_gateway.initialize_local_gateway()
     with local_gateway._connect() as db:

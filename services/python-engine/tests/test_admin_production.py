@@ -8,6 +8,7 @@ from app.main import app
 
 
 def _setup_test_app(tmp_path, monkeypatch) -> TestClient:
+    monkeypatch.setenv("SEED_DEMO_ACCOUNTS", "true")
     monkeypatch.setattr(local_gateway, "DB_PATH", tmp_path / "prod_admin.sqlite")
     local_gateway._RATE_BUCKETS.clear()
     local_gateway._FAILED_LOGINS.clear()

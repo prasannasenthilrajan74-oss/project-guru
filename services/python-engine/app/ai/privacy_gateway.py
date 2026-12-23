@@ -136,39 +136,46 @@ class LLMProvider(Protocol):
         ...
 
 
-class GeminiProvider:
-    """Calls Gemini paid API over TLS via REST endpoint."""
+class AnthropicClaudeProvider:
+    """Calls Anthropic Claude Messages API over TLS via REST endpoint."""
 
-    name = "gemini"
+    name = "anthropic_claude"
 
-    def __init__(self, api_key: str, model: str = "gemini-2.5-flash") -> None:
+    def __init__(self, api_key: str, model: str = "claude-sonnet-4-5-20250929") -> None:
         self.api_key = api_key
         self.model = model
 
     def generate(self, system_prompt: str, user_prompt: str) -> tuple[str, int]:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
-        headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
-        body = {
-            "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 600},
+        url = "https://api.anthropic.com/v1/messages"
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
         }
-        with httpx.Client(timeout=20.0) as client:
+        body = {
+            "model": self.model,
+            "max_tokens": 600,
+            "temperature": 0.2,
+            "system": system_prompt,
+            "messages": [{"role": "user", "content": user_prompt}],
+        }
+        with httpx.Client(timeout=25.0) as client:
             resp = client.post(url, headers=headers, json=body)
             resp.raise_for_status()
             data = resp.json()
-        candidates = data.get("candidates", [])
-        text = ""
-        if candidates:
-            parts = candidates[0].get("content", {}).get("parts", [])
-            text = "".join(p.get("text", "") for p in parts)
-        usage = data.get("usageMetadata", {})
-        tokens = int(usage.get("totalTokenCount", max(50, len(user_prompt.split()) + len(text.split()))))
+        blocks = data.get("content", [])
+        text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+        usage = data.get("usage", {})
+        input_tokens = int(usage.get("input_tokens", 0))
+        output_tokens = int(usage.get("output_tokens", 0))
+        tokens = input_tokens + output_tokens
+        if tokens <= 0:
+            tokens = max(50, len(user_prompt.split()) + len(text.split()))
         return text.strip(), tokens
 
 
 class ConstrainedLocalProvider:
-    """Deterministic constrained explainer used when GEMINI_API_KEY is absent or in offline tests."""
+    """Deterministic constrained explainer used when ANTHROPIC_API_KEY is absent or in offline tests."""
 
     name = "constrained_local_gateway"
 
@@ -196,9 +203,9 @@ class PrivacyGateway:
         if provider is not None:
             self.provider = provider
         else:
-            api_key = os.getenv("GEMINI_API_KEY", "").strip()
-            model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
-            self.provider = GeminiProvider(api_key, model) if api_key else ConstrainedLocalProvider()
+            api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+            model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929").strip()
+            self.provider = AnthropicClaudeProvider(api_key, model) if api_key else ConstrainedLocalProvider()
 
     def build_safe_analysis_payload(
         self,
@@ -268,8 +275,8 @@ class PrivacyGateway:
 
         # Scrub output as defense-in-depth
         clean_text = strip_control_and_invisible(mask_sensitive_text(text, known_names))
-        # Approximate Gemini Flash cost in INR (~INR 0.0001 per token)
-        est_cost = round(tokens * 0.0001, 4)
+        # Approximate Anthropic Claude Sonnet blended cost in INR (~INR 0.0003 per token)
+        est_cost = round(tokens * 0.0003, 4)
         return GatewayResult(
             text=clean_text,
             provider=provider_name,

@@ -1,4 +1,4 @@
-import { DragEvent, FormEvent, useState } from "react";
+import { DragEvent, FormEvent, useEffect, useState } from "react";
 import { downloadWithAuth, fmtDate, rupees } from "../lib/api";
 import { Doc, Folder, ReportMode, Statement } from "../types";
 
@@ -18,6 +18,8 @@ interface StatementsPageProps {
   selected: Doc | null;
   pendingBatch: { ids: string[]; names: string[] } | null;
   loading: boolean;
+  readOnly?: boolean;
+  readOnlyReason?: string;
   includeAi: boolean;
   setIncludeAi: (v: boolean) => void;
   reportMode: ReportMode;
@@ -43,6 +45,8 @@ export function StatementsPage(props: StatementsPageProps) {
     selected,
     pendingBatch,
     loading,
+    readOnly = false,
+    readOnlyReason,
     includeAi,
     setIncludeAi,
     reportMode,
@@ -64,6 +68,52 @@ export function StatementsPage(props: StatementsPageProps) {
   const [pdfPassword, setPdfPassword] = useState("");
   const [folderName, setFolderName] = useState("Root");
   const [dragActive, setDragActive] = useState(false);
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string>("");
+  const [pdfPreviewLoading, setPdfPreviewLoading] = useState(false);
+
+  const reportUrl =
+    selected && selected.analysis
+      ? selected.analysis_id
+        ? `/local/analyses/${selected.analysis_id}/report?format=pdf&mode=${reportMode}`
+        : `/local/statements/${selected.id}/report?format=pdf&mode=${reportMode}`
+      : "";
+
+  // Load authenticated PDF report blob for the right-hand split pane ONLY after analysis completes
+  useEffect(() => {
+    if (!reportUrl) {
+      setPdfPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return "";
+      });
+      return;
+    }
+    let cancelled = false;
+    let activeUrl = "";
+    setPdfPreviewLoading(true);
+    api(reportUrl)
+      .then((res) => {
+        if (!res.ok) throw new Error("Failed to load PDF preview");
+        return res.blob();
+      })
+      .then((blob) => {
+        if (cancelled) return;
+        activeUrl = URL.createObjectURL(blob);
+        setPdfPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return activeUrl;
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setPdfPreviewUrl("");
+      })
+      .finally(() => {
+        if (!cancelled) setPdfPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      if (activeUrl) URL.revokeObjectURL(activeUrl);
+    };
+  }, [api, reportUrl]);
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
@@ -206,12 +256,14 @@ export function StatementsPage(props: StatementsPageProps) {
               </label>
             </div>
 
-            <button className="primary-button chat-big-btn" disabled={loading || !pickedFiles.length}>
-              {loading
-                ? "Reading bank statement…"
-                : pickedFiles.length > 1
-                  ? `Upload ${pickedFiles.length} Statements`
-                  : "Upload Statement"}
+            <button className="primary-button chat-big-btn" disabled={loading || readOnly || !pickedFiles.length} title={readOnly ? readOnlyReason : undefined}>
+              {readOnly
+                ? "Read-only access (renew to upload)"
+                : loading
+                  ? "Reading bank statement…"
+                  : pickedFiles.length > 1
+                    ? `Upload ${pickedFiles.length} Statements`
+                    : "Upload Statement"}
             </button>
           </form>
 
@@ -285,9 +337,9 @@ export function StatementsPage(props: StatementsPageProps) {
                   type="button"
                   className="primary-button chat-big-btn"
                   onClick={() => void onRunPendingBatch()}
-                  disabled={loading}
+                  disabled={loading || readOnly}
                 >
-                  {loading ? "Generating Combined Report…" : "Run Combined Analysis"}
+                  {readOnly ? "Read-only access" : loading ? "Generating Combined Report…" : "Run Combined Analysis"}
                 </button>
               </div>
             </div>
@@ -297,9 +349,178 @@ export function StatementsPage(props: StatementsPageProps) {
     );
   }
 
-  // State 3: Single or Combined Statement Conversation (Pre-Analysis Prompt OR Post-Analysis Saved Chat History)
+  // State 3: Single or Combined Statement Conversation
+  // - Pre-analysis: simple single chat view
+  // - Post-analysis: automatic Split View (Chatbot LEFT, Live Report PDF RIGHT)
   const txnCount = selected!.transactions?.length ?? selected!.extraction.transactions.length;
   const flaggedCount = selected!.extraction.needs_review_count || 0;
+
+  if (analysis) {
+    return (
+      <div className="claude-split-grid">
+        {/* LEFT PANE: AI Chatbot & Summary */}
+        <section className="panel claude-chat-pane">
+          <div className="chat-header-strip">
+            <div>
+              <strong>{selected!.filename}</strong>
+              <small className="muted">
+                {selected!.source_document_names?.length
+                  ? `Accounts: ${selected!.source_document_names.join(", ")}`
+                  : `${bankLabel}${periodLabel ? ` · ${periodLabel}` : ""} · ${txnCount.toLocaleString()} transactions`}
+              </small>
+            </div>
+            {!selected!.analysis_id && !readOnly && (
+              <button
+                type="button"
+                className="secondary-button danger-btn"
+                disabled={loading}
+                onClick={() => void onDeleteStatement(selected!.id, selected!.filename)}
+              >
+                Delete
+              </button>
+            )}
+          </div>
+
+          <div className="claude-chat-stream chat-thread">
+            <div className="chat-bubble assistant">
+              <div className="chat-sender">BankIntel Assistant</div>
+              <p>
+                Report ready and saved to chat history. Balances{" "}
+                <strong>
+                  {analysis.balance_reconciliation_available === false
+                    ? "calculated across combined accounts"
+                    : analysis.reconciled
+                      ? "reconciled cleanly (₹0.00 difference)"
+                      : `show a difference of ${rupees(analysis.discrepancy_paise)}`}
+                </strong>
+                . Read the report on the right or ask questions below.
+              </p>
+
+              <div className="report-summary-card">
+                <div className="report-summary-grid">
+                  <div>
+                    <small>Opening Balance</small>
+                    <strong>{rupees(analysis.opening_balance_paise)}</strong>
+                  </div>
+                  <div>
+                    <small>Total Money In</small>
+                    <strong>{rupees(analysis.total_credits_paise)}</strong>
+                  </div>
+                  <div>
+                    <small>Total Money Out</small>
+                    <strong>{rupees(analysis.total_debits_paise)}</strong>
+                  </div>
+                  <div>
+                    <small>Closing Balance</small>
+                    <strong>{rupees(analysis.closing_balance_paise)}</strong>
+                  </div>
+                </div>
+                {selected!.ai_insight && (
+                  <div className="report-summary-note">
+                    <strong>Key Notes:</strong> {selected!.ai_insight}
+                  </div>
+                )}
+              </div>
+
+              <div className="prompt-chips">
+                {STARTER_QUESTIONS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    className="prompt-chip"
+                    disabled={loading}
+                    onClick={() => void onQuickChat(q)}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {chat.map((turn, idx) => (
+              <div key={idx} className={`chat-bubble ${turn.role === "you" ? "user" : "assistant"}`}>
+                <div className="chat-sender">{turn.role === "you" ? "You" : "BankIntel Assistant"}</div>
+                <p>{turn.text}</p>
+              </div>
+            ))}
+          </div>
+
+          <form className="chat-composer" onSubmit={handleComposerSubmit}>
+            <input
+              value={chatQuestion}
+              onChange={(e) => setChatQuestion(e.target.value)}
+              placeholder="Ask anything about this report (e.g. Why was a transaction flagged?)"
+              disabled={loading}
+            />
+            <button className="primary-button chat-send-btn" disabled={loading || !chatQuestion.trim()}>
+              {loading ? "Please wait…" : "Send"}
+            </button>
+          </form>
+        </section>
+
+        {/* RIGHT PANE: Embedded PDF Report Viewer & Downloads */}
+        <section className="panel claude-pdf-pane">
+          <div className="report-download-bar" style={{ marginBottom: 10 }}>
+            <label className="report-mode-control">
+              Report format
+              <select value={reportMode} onChange={(e) => setReportMode(e.target.value as ReportMode)}>
+                <option value="executive">Executive Report</option>
+                <option value="credit">Credit Assessment</option>
+                <option value="forensic">Forensic Audit</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() =>
+                void downloadWithAuth(
+                  api,
+                  reportUrl,
+                  `${selected!.filename.replace(/\.[^.]+$/, "")}-${reportMode}-report.pdf`
+                )
+              }
+            >
+              Download PDF
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() =>
+                void downloadWithAuth(
+                  api,
+                  selected!.analysis_id
+                    ? `/local/analyses/${selected!.analysis_id}/report?format=xlsx`
+                    : `/local/statements/${selected!.id}/report?format=xlsx`,
+                  `${selected!.filename.replace(/\.[^.]+$/, "")}-report.xlsx`
+                )
+              }
+            >
+              Excel
+            </button>
+            <button type="button" className="secondary-button" onClick={exportCsv}>
+              CSV
+            </button>
+          </div>
+
+          {pdfPreviewLoading ? (
+            <div className="empty-state" style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+              Loading live PDF report…
+            </div>
+          ) : pdfPreviewUrl ? (
+            <iframe
+              className="pdf-embed-frame"
+              src={pdfPreviewUrl}
+              title={`BankIntel ${reportMode} PDF Report`}
+            />
+          ) : (
+            <div className="empty-state" style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+              Preview unavailable — click Download PDF to view the generated report.
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="chat-workspace">
@@ -312,7 +533,7 @@ export function StatementsPage(props: StatementsPageProps) {
               : `${bankLabel}${periodLabel ? ` · ${periodLabel}` : ""} · ${txnCount.toLocaleString()} transactions`}
           </small>
         </div>
-        {!selected!.analysis_id && (
+        {!selected!.analysis_id && !readOnly && (
           <button
             type="button"
             className="secondary-button danger-btn"
@@ -338,139 +559,32 @@ export function StatementsPage(props: StatementsPageProps) {
         </div>
 
         {/* Turn 2A: Waiting for user to Run Analysis */}
-        {!analysis && (
-          <div className="chat-bubble assistant">
-            <div className="chat-sender">BankIntel Assistant</div>
-            <p>
-              I have finished reading your bank statement. Would you like me to{" "}
-              <strong>run the financial analysis</strong> and prepare your downloadable report?
-            </p>
-            <div className="chat-action-row">
-              <label className="ai-toggle">
-                <input
-                  type="checkbox"
-                  checked={includeAi}
-                  onChange={(e) => setIncludeAi(e.target.checked)}
-                />
-                Include written AI observations in report
-              </label>
-              <button
-                type="button"
-                className="primary-button chat-big-btn"
-                onClick={() => void onAnalyze()}
-                disabled={loading || txnCount === 0}
-              >
-                {loading ? "Analyzing statement…" : "Run Analysis & Generate Report"}
-              </button>
-            </div>
+        <div className="chat-bubble assistant">
+          <div className="chat-sender">BankIntel Assistant</div>
+          <p>
+            I have finished reading your bank statement. Would you like me to{" "}
+            <strong>run the financial analysis</strong> and open your report alongside this chat?
+          </p>
+          <div className="chat-action-row">
+            <label className="ai-toggle">
+              <input
+                type="checkbox"
+                checked={includeAi}
+                onChange={(e) => setIncludeAi(e.target.checked)}
+              />
+              Include written AI observations in report
+            </label>
+            <button
+              type="button"
+              className="primary-button chat-big-btn"
+              onClick={() => void onAnalyze()}
+              disabled={loading || readOnly || txnCount === 0}
+              title={readOnly ? readOnlyReason : undefined}
+            >
+              {readOnly ? "Read-only access" : loading ? "Analyzing statement…" : "Run Analysis & Generate Report"}
+            </button>
           </div>
-        )}
-
-        {/* Turn 2B: Report Generated (Saved in Chat History; No PDF preview iframe & No 4 tabs) */}
-        {analysis && (
-          <div className="chat-bubble assistant">
-            <div className="chat-sender">BankIntel Assistant</div>
-            <p>
-              Your financial analysis report is complete and saved to your chat history. Balances{" "}
-              <strong>
-                {analysis.balance_reconciliation_available === false
-                  ? "calculated across combined accounts"
-                  : analysis.reconciled
-                    ? "reconciled cleanly (₹0.00 difference)"
-                    : `show a difference of ${rupees(analysis.discrepancy_paise)}`}
-              </strong>
-              . You can download your report or ask me any question below.
-            </p>
-
-            <div className="report-summary-card">
-              <div className="report-summary-grid">
-                <div>
-                  <small>Opening Balance</small>
-                  <strong>{rupees(analysis.opening_balance_paise)}</strong>
-                </div>
-                <div>
-                  <small>Total Money In (Credits)</small>
-                  <strong>{rupees(analysis.total_credits_paise)}</strong>
-                </div>
-                <div>
-                  <small>Total Money Out (Debits)</small>
-                  <strong>{rupees(analysis.total_debits_paise)}</strong>
-                </div>
-                <div>
-                  <small>Closing Balance</small>
-                  <strong>{rupees(analysis.closing_balance_paise)}</strong>
-                </div>
-              </div>
-
-              {selected!.ai_insight && (
-                <div className="report-summary-note">
-                  <strong>Key Notes:</strong> {selected!.ai_insight}
-                </div>
-              )}
-
-              <div className="report-download-bar">
-                <label className="report-mode-control">
-                  Report format
-                  <select value={reportMode} onChange={(e) => setReportMode(e.target.value as ReportMode)}>
-                    <option value="executive">Executive Report</option>
-                    <option value="credit">Credit Assessment</option>
-                    <option value="forensic">Forensic Audit</option>
-                  </select>
-                </label>
-
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() =>
-                    void downloadWithAuth(
-                      api,
-                      selected!.analysis_id
-                        ? `/local/analyses/${selected!.analysis_id}/report?format=pdf&mode=${reportMode}`
-                        : `/local/statements/${selected!.id}/report?format=pdf&mode=${reportMode}`,
-                      `${selected!.filename.replace(/\.[^.]+$/, "")}-${reportMode}-report.pdf`
-                    )
-                  }
-                >
-                  Download PDF Report
-                </button>
-
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() =>
-                    void downloadWithAuth(
-                      api,
-                      selected!.analysis_id
-                        ? `/local/analyses/${selected!.analysis_id}/report?format=xlsx`
-                        : `/local/statements/${selected!.id}/report?format=xlsx`,
-                      `${selected!.filename.replace(/\.[^.]+$/, "")}-report.xlsx`
-                    )
-                  }
-                >
-                  Download Excel
-                </button>
-
-                <button type="button" className="secondary-button" onClick={exportCsv}>
-                  Download CSV
-                </button>
-              </div>
-            </div>
-
-            <div className="prompt-chips">
-              {STARTER_QUESTIONS.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  className="prompt-chip"
-                  disabled={loading}
-                  onClick={() => void onQuickChat(q)}
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        </div>
 
         {/* Saved Q&A Chat Turns */}
         {chat.map((turn, idx) => (
@@ -486,14 +600,10 @@ export function StatementsPage(props: StatementsPageProps) {
         <input
           value={chatQuestion}
           onChange={(e) => setChatQuestion(e.target.value)}
-          placeholder={
-            analysis
-              ? "Ask anything about this report (e.g. Why was a transaction flagged?)"
-              : "Type 'Run analysis' or click the Run Analysis button above…"
-          }
-          disabled={loading}
+          placeholder="Type 'Run analysis' or click the Run Analysis button above…"
+          disabled={loading || readOnly}
         />
-        <button className="primary-button chat-send-btn" disabled={loading || (!chatQuestion.trim() && Boolean(analysis))}>
+        <button className="primary-button chat-send-btn" disabled={loading || readOnly}>
           {loading ? "Please wait…" : "Send"}
         </button>
       </form>

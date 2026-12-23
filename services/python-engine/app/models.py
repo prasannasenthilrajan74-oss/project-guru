@@ -47,11 +47,17 @@ class BankProfileMetadata(BaseModel):
     account_number_raw: Optional[str] = None
     account_number_masked: Optional[str] = None
     ifsc_code: Optional[str] = None
+    micr_code: Optional[str] = None
+    customer_id: Optional[str] = None
     account_type: Optional[str] = None
     statement_period: Optional[str] = None
     currency: str = "INR"
     opening_balance_paise: Optional[int] = None
     closing_balance_paise: Optional[int] = None
+    od_limit_paise: Optional[int] = None
+    drawing_power_paise: Optional[int] = None
+    interest_rate_pct: Optional[float] = None
+    raw_header_kv: dict[str, str] = Field(default_factory=dict)
     confidence: float = 0.0
     source_references: list[dict[str, Any]] = Field(default_factory=list)
     extracted_at: str
@@ -62,6 +68,7 @@ class ExtractionResponse(BaseModel):
     statement_period: Optional[str] = None
     page_count: int
     ocr_engine: str
+    ocr_pages: list[int] = Field(default_factory=list)
     tamper_signals: list[str] = Field(default_factory=list)
     bank_metadata: BankProfileMetadata
     transactions: list[ExtractedTransaction]

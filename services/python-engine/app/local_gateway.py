@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from app.ai.chatbot import answer_finance_question
 from app.ai.privacy_gateway import PrivacyGateway
+from app.db_adapter import IntegrityError as DB_INTEGRITY_ERROR, connect_db
 from app.engine.financial_engine import run_deterministic_analysis
 from app.engine.reports import (
     generate_analysis_pdf,
@@ -61,22 +62,20 @@ SESSION_SECRET = os.getenv("LOCAL_SESSION_SECRET", "local-only-session-secret-ch
 RAZORPAY_WEBHOOK_SECRET = os.getenv("RAZORPAY_WEBHOOK_SECRET", "rzp_webhook_secret_demo")
 RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "rzp_test_secret_demo")
 ALL_ADMIN_PERMS = ["platform_manage", "file_access", "archive_retrieve", "security_audit"]
-ARCHIVE_RETENTION_DAYS = int(os.getenv("ARCHIVE_RETENTION_DAYS", "365"))
+ARCHIVE_RETENTION_DAYS = int(os.getenv("ARCHIVE_RETENTION_DAYS", "7"))
 RAW_RETENTION_DAYS = int(os.getenv("RAW_RETENTION_DAYS", "7"))
-DEFAULT_OPERATION_PRICE_PAISE = int(os.getenv("DEFAULT_OPERATION_PRICE_PAISE", "20000"))
+DEFAULT_TRIAL_LIMIT = int(os.getenv("DEFAULT_TRIAL_LIMIT", "3"))
+DEFAULT_BILLING_MODE = os.getenv("DEFAULT_BILLING_MODE", "annual_subscription")
+DEFAULT_ANNUAL_PRICE_PAISE = int(os.getenv("DEFAULT_ANNUAL_PRICE_PAISE", "15000000"))
+DEFAULT_OPERATION_PRICE_PAISE = int(os.getenv("DEFAULT_OPERATION_PRICE_PAISE", "0"))
 
 # In-memory sliding-window rate limiting & failed login tracker
 _RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
 _FAILED_LOGINS: dict[str, list[float]] = defaultdict(list)
 
 
-def _connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(DB_PATH, timeout=15.0)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA journal_mode=WAL")
-    db.execute("PRAGMA foreign_keys=ON")
-    return db
+def _connect():
+    return connect_db(DB_PATH)
 
 
 def _password_hash(password: str, salt: bytes | None = None) -> str:
@@ -206,9 +205,9 @@ def initialize_local_gateway() -> None:
 
         db.execute(
             "CREATE TABLE IF NOT EXISTS local_company_settings ("
-            "company_id TEXT PRIMARY KEY, gstin TEXT, billing_mode TEXT NOT NULL DEFAULT 'prepaid', "
+            f"company_id TEXT PRIMARY KEY, gstin TEXT, billing_mode TEXT NOT NULL DEFAULT '{DEFAULT_BILLING_MODE}', "
             f"operation_price_paise INTEGER NOT NULL DEFAULT {DEFAULT_OPERATION_PRICE_PAISE}, "
-            "credit_balance_paise INTEGER NOT NULL DEFAULT 200000, reserved_balance_paise INTEGER NOT NULL DEFAULT 0, "
+            f"credit_balance_paise INTEGER NOT NULL DEFAULT 0, reserved_balance_paise INTEGER NOT NULL DEFAULT 0, "
             "daily_token_budget INTEGER NOT NULL DEFAULT 200000, monthly_token_budget INTEGER NOT NULL DEFAULT 3000000, "
             "notify_on_archive_retrieval INTEGER NOT NULL DEFAULT 1, notes TEXT)"
         )
@@ -276,34 +275,21 @@ def initialize_local_gateway() -> None:
         )
 
         now_iso = datetime.now(timezone.utc).isoformat()
+        seed_accounts = os.getenv("SEED_DEMO_ACCOUNTS", "false").lower() in {"1", "true", "yes"}
         company_row = db.execute("SELECT id FROM local_companies ORDER BY created_at LIMIT 1").fetchone()
-        if not company_row:
-            company_id = "company-demo"
-            db.execute("INSERT INTO local_companies VALUES (?,?,?,?)", (company_id, "BankIntel Demo", "active", now_iso))
-            db.execute(
-                "INSERT OR IGNORE INTO local_company_settings (company_id,gstin,billing_mode,operation_price_paise,credit_balance_paise) VALUES (?,?,?,?,?)",
-                (company_id, "29AABCB1234F1Z5", "prepaid", DEFAULT_OPERATION_PRICE_PAISE, 200_000),
-            )
-            db.execute(
-                "INSERT OR IGNORE INTO local_ledger VALUES (?,?,?,?,?,?,?,?,?)",
-                (
-                    str(uuid.uuid4()),
-                    company_id,
-                    "topup",
-                    200_000,
-                    f"seed-topup-{company_id}",
-                    "DEMO-SEED-CREDIT",
-                    "Initial demo prepaid credits (INR 2,000.00)",
-                    "system",
-                    now_iso,
-                ),
-            )
-        else:
-            company_id = company_row["id"]
-            db.execute("INSERT OR IGNORE INTO local_company_settings (company_id) VALUES (?)", (company_id,))
+        company_id: Optional[str] = company_row["id"] if company_row else None
 
-        seed_accounts = os.getenv("SEED_DEMO_ACCOUNTS", "true").lower() in {"1", "true", "yes"}
         if seed_accounts:
+            if not company_id:
+                company_id = "company-demo"
+                db.execute("INSERT INTO local_companies VALUES (?,?,?,?)", (company_id, "BankIntel Demo", "active", now_iso))
+                db.execute(
+                    "INSERT OR IGNORE INTO local_company_settings (company_id,gstin,billing_mode,operation_price_paise,credit_balance_paise) VALUES (?,?,?,?,?)",
+                    (company_id, "29AABCB1234F1Z5", DEFAULT_BILLING_MODE, DEFAULT_OPERATION_PRICE_PAISE, 0),
+                )
+            else:
+                db.execute("INSERT OR IGNORE INTO local_company_settings (company_id) VALUES (?)", (company_id,))
+
             seeded = [
                 (
                     "admin-local",
@@ -336,35 +322,53 @@ def initialize_local_gateway() -> None:
                         "INSERT INTO local_users (id,email,name,role,password_hash,company_id,status,permissions) VALUES (?,?,?,?,?,?,?,?)",
                         (user_id, email, name, role, _password_hash(password), company_id, "active", perms),
                     )
-            # Ensure primary admin retains all permissions even if upgraded from older DB
             db.execute(
                 "UPDATE local_users SET permissions=? WHERE id='admin-local' AND (permissions='[]' OR permissions IS NULL)",
                 (json.dumps(ALL_ADMIN_PERMS),),
             )
-
-        db.execute("UPDATE local_users SET company_id=? WHERE company_id IS NULL AND role != 'admin'", (company_id,))
-        db.execute(
-            "UPDATE local_statements SET company_id=(SELECT company_id FROM local_users WHERE local_users.id=local_statements.owner_id) WHERE company_id IS NULL"
-        )
-        demo_user = db.execute("SELECT id,company_id FROM local_users WHERE role='user' ORDER BY rowid LIMIT 1").fetchone()
-        if demo_user and not db.execute("SELECT 1 FROM local_licenses WHERE user_id=?", (demo_user["id"],)).fetchone():
-            key = "DEMO-BANKINTEL-TRIAL"
+            db.execute("UPDATE local_users SET company_id=? WHERE company_id IS NULL AND role != 'admin'", (company_id,))
             db.execute(
-                "INSERT INTO local_licenses (id,company_id,user_id,key_hash,key_last4,status,expires_at,operations_limit,license_type,activated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (
-                    str(uuid.uuid4()),
-                    demo_user["company_id"],
-                    demo_user["id"],
-                    hashlib.sha256(key.encode()).hexdigest(),
-                    key[-4:],
-                    "active",
-                    "2099-12-31T23:59:59+00:00",
-                    100,
-                    "trial",
-                    now_iso,
-                ),
+                "UPDATE local_statements SET company_id=(SELECT company_id FROM local_users WHERE local_users.id=local_statements.owner_id) WHERE company_id IS NULL"
             )
+            demo_user = db.execute("SELECT id,company_id FROM local_users WHERE role='user' ORDER BY rowid LIMIT 1").fetchone()
+            if demo_user and not db.execute("SELECT 1 FROM local_licenses WHERE user_id=?", (demo_user["id"],)).fetchone():
+                key = "DEMO-BANKINTEL-TRIAL"
+                trial_expiry = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+                db.execute(
+                    "INSERT INTO local_licenses (id,company_id,user_id,key_hash,key_last4,status,expires_at,operations_limit,license_type,activated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        str(uuid.uuid4()),
+                        demo_user["company_id"],
+                        demo_user["id"],
+                        hashlib.sha256(key.encode()).hexdigest(),
+                        key[-4:],
+                        "active",
+                        trial_expiry,
+                        DEFAULT_TRIAL_LIMIT,
+                        "trial",
+                        now_iso,
+                    ),
+                )
+        else:
+            # Secure production bootstrap: provision first admin strictly via environment variables
+            bootstrap_email = os.getenv("BOOTSTRAP_ADMIN_EMAIL", "").strip().lower()
+            bootstrap_password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "")
+            has_admin = db.execute("SELECT 1 FROM local_users WHERE role='admin' LIMIT 1").fetchone()
+            if not has_admin and bootstrap_email and len(bootstrap_password) >= 12:
+                db.execute(
+                    "INSERT INTO local_users (id,email,name,role,password_hash,company_id,status,permissions) VALUES (?,?,?,?,?,?,?,?)",
+                    (
+                        str(uuid.uuid4()),
+                        bootstrap_email,
+                        os.getenv("BOOTSTRAP_ADMIN_NAME", "Platform Administrator"),
+                        "admin",
+                        _password_hash(bootstrap_password),
+                        None,
+                        "active",
+                        json.dumps(ALL_ADMIN_PERMS),
+                    ),
+                )
 
         # Idempotent migration of legacy plaintext payloads and MFA secrets into AES-GCM envelopes
         for r in db.execute("SELECT id, payload FROM local_statements").fetchall():
@@ -485,8 +489,8 @@ class CompanyBody(BaseModel):
     name: str
     status: str = "active"
     gstin: Optional[str] = None
-    billing_mode: Literal["prepaid", "postpaid"] = "prepaid"
-    operation_price_paise: int = Field(default=DEFAULT_OPERATION_PRICE_PAISE, ge=0, le=1_000_000)
+    billing_mode: Literal["annual_subscription", "custom_subscription", "prepaid", "postpaid"] = "annual_subscription"
+    operation_price_paise: int = Field(default=DEFAULT_OPERATION_PRICE_PAISE, ge=0, le=100_000_000)
     daily_token_budget: int = Field(default=200_000, ge=1000)
     monthly_token_budget: int = Field(default=3_000_000, ge=1000)
     notify_on_archive_retrieval: bool = True
@@ -685,15 +689,29 @@ def current_user(authorization: Optional[str] = Header(default=None)) -> dict:
     result = dict(user)
     result["permissions"] = _parse_permissions(result.get("permissions"))
     result["mfa_enabled"] = bool(result.get("mfa_enabled"))
+    result["read_only"] = False
+    result["read_only_reason"] = None
     if result["role"] == "user":
         with _connect() as db:
             lic = db.execute("SELECT * FROM local_licenses WHERE user_id=?", (result["id"],)).fetchone()
             company = db.execute("SELECT status FROM local_companies WHERE id=?", (result.get("company_id"),)).fetchone()
-        if not lic or lic["status"] != "active" or lic["expires_at"] <= datetime.now(timezone.utc).isoformat():
-            raise HTTPException(403, "Your license is expired, suspended, or revoked")
+        if not lic or lic["status"] != "active":
+            raise HTTPException(403, "Your license is suspended or revoked")
         if company and company["status"] != "active":
             raise HTTPException(403, "Company access is suspended")
+        if lic["expires_at"] <= datetime.now(timezone.utc).isoformat():
+            result["read_only"] = True
+            result["read_only_reason"] = "Your subscription or trial has expired. You have read-only access to view and download existing reports."
     return result
+
+
+def _require_writable_license(user: dict) -> None:
+    if user.get("read_only"):
+        raise HTTPException(
+            403,
+            user.get("read_only_reason")
+            or "Subscription expired — read-only report access only. Renew to upload or analyze new statements.",
+        )
 
 
 def require_admin(user: dict, permission: Optional[str] = None) -> None:
@@ -761,54 +779,43 @@ def _redact_txns_raw_descriptions(txns: list[dict]) -> int:
 
 
 def _purge_expired_raw_data_in_db(db: sqlite3.Connection, days: int = RAW_RETENTION_DAYS) -> dict[str, int]:
+    """
+    Hard-delete uploaded bank statements, raw payloads, archive backups, and derived analyses
+    older than `days` calendar days (approved 7-day deletion policy).
+    Retains only hash-chained metadata-only audit logs with no raw financial PII.
+    """
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    rows = db.execute(
-        "SELECT id, created_at, payload FROM local_statements WHERE deletion_state != 'erased'"
+    stmt_rows = db.execute(
+        "SELECT id, created_at, deleted_at FROM local_statements"
     ).fetchall()
-    purged_statements = 0
-    redacted_transactions = 0
-    redacted_accounts = 0
-
-    for row in rows:
+    deleted_statements = 0
+    for row in stmt_rows:
         created_dt = _parse_utc_iso(row["created_at"])
         if created_dt is None or created_dt > cutoff:
             continue
-        payload = decrypt_json_blob(row["payload"], aad=f"stmt:{row['id']}")
-        changed = False
+        db.execute("DELETE FROM local_archive_requests WHERE statement_id=?", (row["id"],))
+        db.execute("DELETE FROM local_statements WHERE id=?", (row["id"],))
+        deleted_statements += 1
 
-        extraction = payload.get("extraction")
-        if isinstance(extraction, dict):
-            meta = extraction.get("bank_metadata")
-            if isinstance(meta, dict) and meta.get("account_number_raw") is not None:
-                meta["account_number_raw"] = None
-                redacted_accounts += 1
-                changed = True
-            ext_txns = extraction.get("transactions")
-            if isinstance(ext_txns, list):
-                cnt = _redact_txns_raw_descriptions(ext_txns)
-                if cnt:
-                    redacted_transactions += cnt
-                    changed = True
-
-        top_txns = payload.get("transactions")
-        if isinstance(top_txns, list) and _redact_txns_raw_descriptions(top_txns):
-            changed = True
-
-        if changed:
-            enc = encrypt_json_blob(payload, aad=f"stmt:{row['id']}")
-            db.execute("UPDATE local_statements SET payload=? WHERE id=?", (enc, row["id"]))
-            purged_statements += 1
+    analysis_rows = db.execute("SELECT id, created_at FROM local_analyses").fetchall()
+    deleted_analyses = 0
+    for row in analysis_rows:
+        created_dt = _parse_utc_iso(row["created_at"])
+        if created_dt is None or created_dt > cutoff:
+            continue
+        db.execute("DELETE FROM local_analyses WHERE id=?", (row["id"],))
+        deleted_analyses += 1
 
     return {
-        "purged_statements": purged_statements,
-        "redacted_transactions": redacted_transactions,
-        "redacted_accounts": redacted_accounts,
+        "purged_statements": deleted_statements,
+        "deleted_analyses": deleted_analyses,
         "retention_days": days,
+        "hard_deleted": True,
     }
 
 
 def purge_expired_raw_data(days: int = RAW_RETENTION_DAYS) -> dict[str, int]:
-    """Redact raw PII fields (description_raw, account_number_raw) on statements older than retention days."""
+    """Hard-delete original uploaded statements, backups, and analyses older than retention days."""
     with _connect() as db:
         return _purge_expired_raw_data_in_db(db, days=days)
 
@@ -927,13 +934,18 @@ def login(body: LoginBody, request: Request) -> dict:
                 raise HTTPException(401, "MFA code already used; wait for the next 30-second code")
 
         license_id = None
+        read_only = False
+        read_only_reason: Optional[str] = None
         if row["role"] == "user":
             lic = db.execute("SELECT * FROM local_licenses WHERE user_id=?", (row["id"],)).fetchone()
-            if not lic or lic["status"] != "active" or lic["expires_at"] <= datetime.now(timezone.utc).isoformat():
+            if not lic or lic["status"] != "active":
                 raise HTTPException(403, "A valid active license is required")
             comp = db.execute("SELECT status FROM local_companies WHERE id=?", (row["company_id"],)).fetchone()
             if comp and comp["status"] != "active":
                 raise HTTPException(403, "Your company account is currently suspended")
+            if lic["expires_at"] <= datetime.now(timezone.utc).isoformat():
+                read_only = True
+                read_only_reason = "Your subscription or trial has expired. You have read-only access to view and download existing reports."
             license_id = lic["id"]
 
         if matched_totp_step is not None:
@@ -956,6 +968,8 @@ def login(body: LoginBody, request: Request) -> dict:
         "license_id": license_id,
         "permissions": _parse_permissions(row["permissions"]),
         "mfa_enabled": bool(row["mfa_enabled"]),
+        "read_only": read_only,
+        "read_only_reason": read_only_reason,
     }
     token = _make_token(user, body.client_type)
     return {
@@ -1428,7 +1442,7 @@ def create_user(body: UserBody, user: dict = Depends(current_user)) -> dict:
                 ),
             )
             _audit(db, user, "user.created", "user", new_id, body.company_id, body.reason, None, {"email": body.email, "role": body.role, "permissions": perms})
-    except sqlite3.IntegrityError as exc:
+    except DB_INTEGRITY_ERROR as exc:
         raise HTTPException(409, "Email is already registered") from exc
     return {"id": new_id, "email": body.email.lower().strip(), "name": body.name.strip(), "role": body.role, "company_id": body.company_id, "status": body.status, "permissions": perms}
 
@@ -2035,7 +2049,9 @@ def overview(user: dict = Depends(current_user)) -> dict:
             ).fetchall()
             comp = _get_company_with_settings(db, user["company_id"]) if user.get("company_id") else None
             lic = db.execute("SELECT operations_limit,operations_used FROM local_licenses WHERE user_id=?", (user["id"],)).fetchone()
-            if comp and comp["operation_price_paise"] > 0:
+            if comp and comp["billing_mode"] in {"annual_subscription", "custom_subscription"}:
+                wallet_ops = 999
+            elif comp and comp["operation_price_paise"] > 0:
                 wallet_ops = comp["credit_balance_paise"] // comp["operation_price_paise"]
             else:
                 wallet_ops = 999
@@ -2094,6 +2110,7 @@ async def upload_statement(
     folder_name: Optional[str] = Form(default="Root"),
     user: dict = Depends(current_user),
 ) -> dict:
+    _require_writable_license(user)
     content = await file.read()
     if len(content) > 25 * 1024 * 1024:
         raise HTTPException(413, "Files must be 25 MB or smaller")
@@ -2291,12 +2308,13 @@ def delete_statement_to_archive(statement_id: str, user: dict = Depends(current_
             "UPDATE local_statements SET deleted_at=?, archive_expires_at=?, deletion_state='archived', deleted_by=? WHERE id=?",
             (now.isoformat(), expires, user["id"], statement_id),
         )
-        _audit(db, user, "statement.archived_by_customer", "statement", statement_id, doc.get("company_id"), "Customer deleted file (1-year archive retention)")
+        _audit(db, user, "statement.archived_by_customer", "statement", statement_id, doc.get("company_id"), f"Customer deleted file ({ARCHIVE_RETENTION_DAYS}-day permanent deletion window)")
     return {"archived": True, "retention_days": ARCHIVE_RETENTION_DAYS, "archive_expires_at": expires}
 
 
 @router.put("/statements/{statement_id}/transactions")
 def update_transactions(statement_id: str, body: ReviewBody, user: dict = Depends(current_user)) -> dict:
+    _require_writable_license(user)
     doc = _load_statement(statement_id, user)
     payload = doc["payload"]
     payload["extraction"]["transactions"] = [t.model_dump() for t in body.transactions]
@@ -2310,6 +2328,7 @@ def update_transactions(statement_id: str, body: ReviewBody, user: dict = Depend
 
 @router.post("/statements/{statement_id}/analyze")
 def analyze_statement(statement_id: str, body: AnalyzeBody, user: dict = Depends(current_user)) -> dict:
+    _require_writable_license(user)
     doc = _load_statement(statement_id, user)
     payload = doc["payload"]
     extraction = payload["extraction"]
@@ -2329,11 +2348,15 @@ def analyze_statement(statement_id: str, body: AnalyzeBody, user: dict = Depends
             comp = _get_company_with_settings(db, company_id)
             lic = db.execute("SELECT * FROM local_licenses WHERE user_id=?", (user["id"],)).fetchone()
             if lic and lic["operations_limit"] is not None and lic["operations_used"] >= lic["operations_limit"]:
-                raise HTTPException(402, "License operation limit reached. Contact your administrator to renew or upgrade.")
-            op_cost = int((lic["custom_price_paise"] if lic and lic["custom_price_paise"] is not None else comp["operation_price_paise"]) if comp else 0)
-            if comp and comp["billing_mode"] == "prepaid" and op_cost > 0:
-                if comp["credit_balance_paise"] < op_cost:
-                    raise HTTPException(402, f"Insufficient prepaid credits (need INR {op_cost/100:.2f}). Top up in Usage & Billing.")
+                raise HTTPException(402, "License analysis limit reached. Contact your administrator to renew or upgrade.")
+            is_subscription = bool(comp and comp["billing_mode"] in {"annual_subscription", "custom_subscription"})
+            if is_subscription:
+                op_cost = 0
+            else:
+                op_cost = int((lic["custom_price_paise"] if lic and lic["custom_price_paise"] is not None else comp["operation_price_paise"]) if comp else 0)
+                if comp and comp["billing_mode"] == "prepaid" and op_cost > 0:
+                    if comp["credit_balance_paise"] < op_cost:
+                        raise HTTPException(402, f"Insufficient prepaid credits (need INR {op_cost/100:.2f}). Top up in Usage & Billing.")
 
     analysis = run_deterministic_analysis(txns, meta.get("opening_balance_paise"), meta.get("closing_balance_paise"))
     insight = None
@@ -2408,6 +2431,7 @@ def list_multi_analyses(user: dict = Depends(current_user)) -> list[dict]:
 
 @router.post("/analyses")
 def analyze_multiple_statements(body: MultiAnalyzeBody, user: dict = Depends(current_user)) -> dict:
+    _require_writable_license(user)
     if len(set(body.statement_ids)) != len(body.statement_ids):
         raise HTTPException(400, "Select each statement only once")
     documents = [_load_statement(statement_id, user) for statement_id in body.statement_ids]
@@ -2598,18 +2622,26 @@ def billing(user: dict = Depends(current_user)) -> dict:
         lic = db.execute("SELECT * FROM local_licenses WHERE user_id=?", (user["id"],)).fetchone()
         ledger = db.execute("SELECT * FROM local_ledger WHERE company_id=? ORDER BY created_at DESC LIMIT 30", (user.get("company_id"),)).fetchall()
         invoices = db.execute("SELECT * FROM local_invoices WHERE company_id=? ORDER BY issued_at DESC LIMIT 30", (user.get("company_id"),)).fetchall()
+    mode = DEFAULT_BILLING_MODE if not comp else comp["billing_mode"]
     op_price = comp["operation_price_paise"] if comp else DEFAULT_OPERATION_PRICE_PAISE
     credit_bal = comp["credit_balance_paise"] if comp else 0
-    ops_remaining = (credit_bal // op_price) if op_price > 0 else 999
+    is_subscription = mode in {"annual_subscription", "custom_subscription"}
+    ops_remaining = 999 if is_subscription else ((credit_bal // op_price) if op_price > 0 else 999)
     if lic and lic["operations_limit"] is not None:
         ops_remaining = min(ops_remaining, max(0, lic["operations_limit"] - lic["operations_used"]))
     return {
-        "mode": "prepaid" if not comp else comp["billing_mode"],
+        "mode": mode,
         "plan": (lic["license_type"].title() if lic else "Trial"),
         "license_expires_at": lic["expires_at"] if lic else None,
+        "read_only": bool(user.get("read_only")),
+        "read_only_reason": user.get("read_only_reason"),
+        "annual_price_paise": DEFAULT_ANNUAL_PRICE_PAISE,
+        "retention_days": RAW_RETENTION_DAYS,
         "operation_price_paise": op_price,
         "credit_balance_paise": credit_bal,
         "operations_remaining": ops_remaining,
+        "operations_limit": lic["operations_limit"] if lic else None,
+        "operations_used": lic["operations_used"] if lic else 0,
         "currency": "INR",
         "ledger": [dict(r) for r in ledger],
         "invoices": [dict(r) for r in invoices],
@@ -2618,6 +2650,7 @@ def billing(user: dict = Depends(current_user)) -> dict:
 
 @router.post("/billing/topup")
 def customer_topup(body: TopupBody, user: dict = Depends(current_user)) -> dict:
+    _require_writable_license(user)
     if not user.get("company_id"):
         raise HTTPException(400, "Company association required for billing top-up")
     app_env = os.getenv("APP_ENV", "development").lower()
@@ -2637,19 +2670,21 @@ def customer_topup(body: TopupBody, user: dict = Depends(current_user)) -> dict:
         comp = _get_company_with_settings(db, user["company_id"])
         if not comp:
             raise HTTPException(404, "Company not found")
-        new_bal = int(comp["credit_balance_paise"]) + body.amount_paise
-        _record_ledger_and_charge(
+        inserted = _record_ledger_and_charge(
             db,
             user["company_id"],
             "topup",
             body.amount_paise,
             f"topup-{pay_ref}",
-            f"Prepaid credit top-up ({body.payment_method})",
+            f"Subscription / billing payment ({body.payment_method})",
             user["id"],
             pay_ref,
         )
+        if not inserted:
+            return {"credit_balance_paise": int(comp["credit_balance_paise"]), "duplicate_payment": True}
+        new_bal = int(comp["credit_balance_paise"]) + body.amount_paise
         db.execute("UPDATE local_company_settings SET credit_balance_paise=? WHERE company_id=?", (new_bal, user["company_id"]))
-        inv = _create_gst_invoice(db, user["company_id"], body.amount_paise, "Prepaid statement analysis credits", pay_ref)
+        inv = _create_gst_invoice(db, user["company_id"], body.amount_paise, "BankIntel subscription payment", pay_ref)
         _audit(db, user, "billing.customer_topup", "company", user["company_id"], user["company_id"], after_state={"amount_paise": body.amount_paise, "invoice": inv["invoice_number"]})
     return {"credit_balance_paise": new_bal, "invoice": inv}
 

@@ -20,6 +20,8 @@ export type User = {
   company_id?: string | null;
   permissions?: string[];
   mfa_enabled?: boolean;
+  read_only?: boolean;
+  read_only_reason?: string | null;
 };
 
 export type Txn = {

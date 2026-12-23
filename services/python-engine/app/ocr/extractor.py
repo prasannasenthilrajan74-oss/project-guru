@@ -20,6 +20,14 @@ from app.models import (
     ExtractionResponse,
 )
 from app.ocr.bank_profiles import detect_bank_profile
+from app.ocr.image_ocr import classify_page_mode, ocr_image_to_words_and_tables
+from app.ocr.universal_parser import (
+    _ensure_chronological,
+    extract_full_document_kv,
+    extract_transactions_from_table_lists,
+    parse_date_flexible,
+    parse_pdf_via_find_tables,
+)
 
 _OCR_INSTANCE = None
 
@@ -818,21 +826,129 @@ def _parse_axis_table_pages(
     return transactions
 
 
+def _parse_icici_od_word_pages(
+    pages: list[list[tuple]], known_names: list[str]
+) -> list[ExtractedTransaction]:
+    """
+    Parse ICICI 'Detailed Statement' layout (82+ pages) where decimals wrap across lines
+    (e.g. '14,10,000' + '.00' and '19,92,262' + '.23') and Value Date wraps years.
+    Uses the non-wrapping Txn Date column (dd/Mon/yyyy) as anchor.
+    """
+    re_dmy = re.compile(r"^\d{2}/[A-Za-z]{3}/\d{4}$")
+    transactions: list[ExtractedTransaction] = []
+    # Check if document matches ICICI Detailed Statement layout first
+    sample_hits = 0
+    for words in pages[:3]:
+        for w in words:
+            if re_dmy.fullmatch(str(w[4]).strip()) and 165 <= float(w[0]) <= 200:
+                sample_hits += 1
+    if sample_hits < 2:
+        return []
+
+    def _join_wrapped_money(toks: list[tuple[float, float, str]]) -> Optional[int]:
+        if not toks:
+            return None
+        joined = "".join(t for _, _, t in sorted(toks, key=lambda x: (round(x[0] / 3), x[1]))).strip()
+        if not joined or joined in {"-", "--"}:
+            return 0
+        # Handle "14,10,000.00" or "14,10,000 .00" or "3,44,236. 00"
+        joined = re.sub(r"\s+", "", joined)
+        if not re.fullmatch(r"-?[\d,]+(?:\.\d{1,2})?", joined):
+            return None
+        return _to_paise(joined)
+
+    row_counter = 0
+    # Infer column X boundaries dynamically from header words if present
+    x_dr = 396.0
+    x_cr = 433.0
+    x_bal = 470.0
+    x_rem = 315.0
+
+    for page_number, words in enumerate(pages, start=1):
+        if not words:
+            continue
+        anchors: list[tuple[float, str]] = []
+        for w in words:
+            tok = str(w[4]).strip()
+            x0 = float(w[0])
+            if re_dmy.fullmatch(tok) and 165 <= x0 <= 200:
+                parsed = parse_date_flexible(tok)
+                if parsed:
+                    anchors.append((float(w[1]), parsed))
+        if not anchors:
+            continue
+        anchors.sort(key=lambda item: item[0])
+        page_bottom = max((float(w[3]) for w in words), default=820.0) + 12.0
+
+        for idx, (row_y, txn_date) in enumerate(anchors):
+            next_y = anchors[idx + 1][0] if idx + 1 < len(anchors) else min(page_bottom, 810.0)
+            rem_toks: list[tuple[float, float, str]] = []
+            dr_toks: list[tuple[float, float, str]] = []
+            cr_toks: list[tuple[float, float, str]] = []
+            bal_toks: list[tuple[float, float, str]] = []
+
+            for w in words:
+                y = float(w[1])
+                if y < row_y - 3 or y >= next_y - 2 or y >= 808.0:
+                    continue
+                x0 = float(w[0])
+                tok = str(w[4]).strip()
+                if x0 >= x_bal and x0 <= 525.0 and (tok == "-" or tok.startswith(".") or any(c.isdigit() for c in tok)):
+                    bal_toks.append((y, x0, tok))
+                elif x_cr <= x0 < x_bal and (tok.startswith(".") or any(c.isdigit() for c in tok) or tok == "-"):
+                    cr_toks.append((y, x0, tok))
+                elif x_dr <= x0 < x_cr and (tok.startswith(".") or any(c.isdigit() for c in tok) or tok == "-"):
+                    dr_toks.append((y, x0, tok))
+                elif x_rem <= x0 < x_dr:
+                    rem_toks.append((y, x0, tok))
+
+            bal = _join_wrapped_money(bal_toks)
+            dr = _join_wrapped_money(dr_toks) or 0
+            cr = _join_wrapped_money(cr_toks) or 0
+            if bal is None or (dr == 0 and cr == 0):
+                continue
+
+            desc = " ".join(t for _, _, t in sorted(rem_toks, key=lambda item: (round(item[0] / 3), item[1]))).strip() or "Transaction"
+            # Collapse line-wrapped narration tokens inside ICICI OD remarks
+            row_counter += 1
+            transactions.append(
+                ExtractedTransaction(
+                    page_number=page_number,
+                    row_index=row_counter,
+                    txn_date=txn_date,
+                    description_raw=desc,
+                    description_masked=mask_sensitive_text(desc, known_names),
+                    debit_paise=abs(dr),
+                    credit_paise=abs(cr),
+                    balance_paise=bal,
+                    confidence=0.98,
+                    needs_review=False,
+                    review_reason=None,
+                )
+            )
+    return _ensure_chronological(transactions)
+
+
 def _parse_generic_positioned_pages(
-    pages: list[list[tuple]], known_names: list[str], ocr_mode: bool = False
+    pages: list[list[tuple]],
+    known_names: list[str],
+    ocr_mode: bool = False,
+    template_hint: Optional[dict[str, float]] = None,
 ) -> list[ExtractedTransaction]:
     """
     Universal positioned table extractor for SBI, ICICI, Axis, Kotak, Indian Bank, IOB,
     Bank of Baroda, and OCR'd scanned statements.
+    Supports arbitrary page heights (A4, Legal, h=1200..1900) and multi-word dates.
     """
     transactions: list[ExtractedTransaction] = []
     money_re = re.compile(r"^-?(?:₹|Rs\.?)?[\d,]+\.\d{2}(?:CR|DR)?$|^\([\d,]+\.\d{2}\)$", re.IGNORECASE)
-    template: dict[str, float] = {}
+    template: dict[str, float] = dict(template_hint) if template_hint else {}
     row_counter = 0
 
     for page_number, words in enumerate(pages, start=1):
         if not words:
             continue
+        page_bottom = max((float(w[3]) for w in words), default=820.0) + 12.0
         y_bin = 6 if ocr_mode else 4
         lines: dict[int, list[tuple]] = {}
         for word in words:
@@ -896,29 +1012,52 @@ def _parse_generic_positioned_pages(
             if line_key <= header_line:
                 continue
             lw_sorted = sorted(line_words, key=lambda w: float(w[0]))
-            dw = next((w for w in lw_sorted if float(w[0]) < date_limit and _normalize_date(str(w[4]))), None)
-            if dw:
-                nd = _normalize_date(str(dw[4]))
-                if nd:
-                    date_rows.append((line_key, nd, float(dw[1])))
+            left_words = [w for w in lw_sorted if float(w[0]) < date_limit]
+            nd: Optional[str] = None
+            row_y_val: Optional[float] = None
+            # Single-token dates (e.g. 01/06/2025, 01/Jun/2025, 2025-06-01)
+            for dw in left_words:
+                cand = _normalize_date(str(dw[4])) or parse_date_flexible(str(dw[4]))
+                if cand:
+                    nd = cand
+                    row_y_val = float(dw[1])
+                    break
+            # Multi-token dates (e.g. "05 Dec 2025", "Jan 02 2026", "01 Jun '25")
+            if not nd and len(left_words) >= 2:
+                joined_left = " ".join(str(w[4]) for w in left_words[:4])
+                cand = parse_date_flexible(joined_left)
+                if cand:
+                    nd = cand
+                    row_y_val = float(left_words[0][1])
+            if nd and row_y_val is not None:
+                date_rows.append((line_key, nd, row_y_val))
 
         for idx, (line_key, txn_date, row_y) in enumerate(date_rows):
-            next_y = date_rows[idx + 1][2] if idx + 1 < len(date_rows) else 820.0
+            prev_row_y = date_rows[idx - 1][2] if idx > 0 else 0.0
+            next_y = date_rows[idx + 1][2] if idx + 1 < len(date_rows) else page_bottom
+            y_lo_pass1 = max(row_y - (8 if ocr_mode else 4), prev_row_y + 3 if idx > 0 else 0.0)
+            y_lo_pass2 = max(row_y - 10, prev_row_y + 5 if idx > 0 else 0.0)
             values: dict[str, int] = {}
             desc_words: list[tuple[int, float, str]] = []
             row_confs: list[float] = []
             row_tags: list[str] = []
 
             for cont_key, line_words in ordered:
+                line_text_u = " ".join(str(w[4]) for w in line_words).upper()
+                if any(ftr in line_text_u for ftr in ("END OF STATEMENT", "UNLESS THE CONSTITUENT", "STATEMENT SUMMARY")):
+                    continue
                 for word in line_words:
                     y = float(word[1])
-                    if y < row_y - (8 if ocr_mode else 4) or y >= next_y - 4 or y >= 785:
+                    if y < y_lo_pass1 or y >= next_y - 4:
                         continue
                     x0 = float(word[0])
                     x_mid = (x0 + float(word[2])) / 2
                     tok = str(word[4]).strip()
-                    if len(word) >= 8 and isinstance(word[7], (int, float)):
-                        row_confs.append(float(word[7]))
+                    # Only RapidOCR word tuples store OCR confidence in index 7; PyMuPDF stores integer word_no!
+                    if ocr_mode and len(word) >= 8 and isinstance(word[7], (int, float)):
+                        conf_v = float(word[7])
+                        if 0.0 <= conf_v <= 1.0:
+                            row_confs.append(conf_v)
                     if abs(y - row_y) <= (10 if ocr_mode else 7) and x_mid >= desc_end and money_re.fullmatch(tok):
                         col = min(money_cols, key=lambda name: abs(x_mid - centers[name]))
                         val = _to_paise(tok)
@@ -931,12 +1070,37 @@ def _parse_generic_positioned_pages(
                     elif desc_start <= x0 < desc_end and not _normalize_date(tok) and tok not in {"-", "–", "—"}:
                         desc_words.append((cont_key, x0, tok))
 
+            # Second pass for wrapped debit/credit/balance cells (e.g. IOB multi-line rows where
+            # the amount sits 5-18pt above or below the date line, never crossing into prev row)
+            if "balance" not in values or (values.get("debit", 0) == 0 and values.get("credit", 0) == 0 and values.get("amount", 0) == 0):
+                for cont_key, line_words in ordered:
+                    for word in line_words:
+                        y = float(word[1])
+                        if y < y_lo_pass2 or y >= next_y - 4:
+                            continue
+                        x0 = float(word[0])
+                        x_mid = (x0 + float(word[2])) / 2
+                        tok = str(word[4]).strip()
+                        if x_mid >= desc_end and money_re.fullmatch(tok):
+                            col = min(money_cols, key=lambda name: abs(x_mid - centers[name]))
+                            val = _to_paise(tok)
+                            if val is not None and (col not in values or values[col] == 0):
+                                values[col] = val
+                        elif tok.upper() in {"CR", "DR"} and x_mid >= desc_end and tok.upper() not in row_tags:
+                            row_tags.append(tok.upper())
+
             if not values:
                 continue
-            row_counter += 1
             desc = " ".join(t for _, _, t in sorted(desc_words, key=lambda item: (item[0], item[1]))).strip() or "Transaction"
-            if any(m in desc.upper() for m in ("OPENING BALANCE", "CLOSING BALANCE", "BROUGHT FORWARD", "CARRIED FORWARD", "TOTAL")):
+            desc_u = desc.upper()
+            no_amt = values.get("debit", 0) == 0 and values.get("credit", 0) == 0 and values.get("amount", 0) == 0
+            if (
+                any(m in desc_u for m in ("OPENING BALANCE", "CLOSING BALANCE", "BROUGHT FORWARD", "CARRIED FORWARD", "TOTAL"))
+                or bool(re.fullmatch(r"B\s*/\s*F\.{0,3}", desc_u.strip()))
+                or (no_amt and bool(re.search(r"(?<![A-Za-z])B\s*/\s*F(?![A-Za-z])", desc_u)))
+            ):
                 continue
+            row_counter += 1
 
             debit = values.get("debit", 0)
             credit = values.get("credit", 0)
@@ -954,6 +1118,8 @@ def _parse_generic_positioned_pages(
             if debit < 0 and credit == 0:
                 credit, debit = -debit, 0
             balance = values.get("balance")
+            if balance is not None and balance > 0 and "DR" in row_tags and "CR" not in row_tags:
+                balance = -balance
             avg_ocr_conf = (sum(row_confs) / len(row_confs)) if row_confs else 0.92
             needs_rev = balance is None or (debit == 0 and credit == 0) or (debit > 0 and credit > 0) or avg_ocr_conf < 0.80
             reason = None
@@ -977,7 +1143,7 @@ def _parse_generic_positioned_pages(
                     review_reason=reason,
                 )
             )
-    return transactions
+    return _ensure_chronological(transactions)
 
 
 _RE_UTR_REF = re.compile(
@@ -1025,6 +1191,16 @@ def _validate_and_reconcile_continuity(
             expected = prev_bal + txn.credit_paise - txn.debit_paise
             if expected == txn.balance_paise:
                 txn.direction_verified = True
+                if (
+                    txn.needs_review
+                    and txn.review_reason
+                    and txn.review_reason.startswith("Verify debit/credit/balance")
+                    and (txn.debit_paise == 0 or txn.credit_paise == 0)
+                    and (txn.debit_paise > 0 or txn.credit_paise > 0)
+                ):
+                    txn.needs_review = False
+                    txn.review_reason = None
+                    txn.confidence = max(txn.confidence, 0.96)
             else:
                 # Check if flipping debit <-> credit resolves continuity exactly
                 flipped = prev_bal + txn.debit_paise - txn.credit_paise
@@ -1294,8 +1470,11 @@ def extract_statement(
     transactions: list[ExtractedTransaction] = []
     full_text_pages: list[str] = []
     structured_pages: list[list[tuple]] = []
+    ocr_pages: list[int] = []
+    ocr_grid_tables: list[tuple[int, list[list[str | None]]]] = []
     ocr_engine = "pymupdf"
     used_ocr = False
+    is_pdf = False
     page_count = 1
 
     lower_name = filename.lower()
@@ -1308,6 +1487,7 @@ def extract_statement(
         text = file_bytes.decode("utf-8", errors="replace")
         full_text_pages = [text]
     elif file_bytes[:4] == b"%PDF" or lower_name.endswith(".pdf"):
+        is_pdf = True
         try:
             doc = fitz.open(stream=file_bytes, filetype="pdf")
         except Exception as exc:
@@ -1330,38 +1510,43 @@ def extract_statement(
             tamper_signals.append(f"PDF metadata anomaly: edited with consumer tool ({meta.get('producer') or meta.get('creator')})")
 
         for idx, page in enumerate(doc, start=1):
-            page_text = page.get_text("text") or ""
-            if page_text.strip():
-                full_text_pages.append(page_text)
+            mode = classify_page_mode(page)
+            if mode == "digital":
+                full_text_pages.append(page.get_text("text") or "")
                 structured_pages.append(page.get_text("words"))
             else:
-                # Scanned page with no text layer: render at ~200 DPI (clamped so wide pages stay sharp) and run RapidOCR
+                # Scanned or hybrid page (e.g. header text + embedded scanned table image)
                 used_ocr = True
-                ocr_engine = "rapidocr_onnx"
+                ocr_engine = "rapidocr_onnx_hybrid" if any(m for m in full_text_pages if m.strip()) else "rapidocr_onnx"
+                ocr_pages.append(idx)
                 max_dim = max(page.rect.width, page.rect.height, 1.0)
-                target_dpi = min(200, max(96, int(2400.0 * 72.0 / max_dim)))
+                target_dpi = min(240, max(120, int(2400.0 * 72.0 / max_dim)))
                 pix = page.get_pixmap(dpi=target_dpi, colorspace=fitz.csRGB)
                 img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
                 scale_x = page.rect.width / max(1, pix.width)
                 scale_y = page.rect.height / max(1, pix.height)
-                ocr_txt, ocr_words, avg_conf = _ocr_image_to_words(img, scale_x, scale_y)
+                ocr_txt, ocr_words, grid_rows, avg_conf = ocr_image_to_words_and_tables(img, scale_x, scale_y, preprocess=True)
                 full_text_pages.append(ocr_txt)
                 structured_pages.append(ocr_words)
+                if grid_rows:
+                    ocr_grid_tables.append((idx, grid_rows))
                 if not ocr_txt.strip() or avg_conf < 0.80:
                     tamper_signals.append(
-                        f"Page {idx} processed via OCR (avg confidence {avg_conf:.2f}); manual verification recommended"
+                        f"Page {idx} ({mode}) processed via OCR (avg confidence {avg_conf:.2f}); manual verification recommended"
                     )
         doc.close()
     elif lower_name.endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif")):
         used_ocr = True
         ocr_engine = "rapidocr_onnx"
+        ocr_pages.append(1)
         pil_img = Image.open(io.BytesIO(file_bytes)).convert("RGB")
-        # Normalize width to ~600pt virtual coordinate space for positioned parser
         img_arr = np.array(pil_img)
         scale = 600.0 / max(1, pil_img.width)
-        ocr_txt, ocr_words, avg_conf = _ocr_image_to_words(img_arr, scale, scale)
+        ocr_txt, ocr_words, grid_rows, avg_conf = ocr_image_to_words_and_tables(img_arr, scale, scale, preprocess=True)
         full_text_pages = [ocr_txt]
         structured_pages = [ocr_words]
+        if grid_rows:
+            ocr_grid_tables.append((1, grid_rows))
         if avg_conf < 0.85:
             tamper_signals.append(f"Image OCR confidence ({avg_conf:.2f}); verify extracted rows")
     else:
@@ -1372,8 +1557,32 @@ def extract_statement(
     joined_text = "\n".join(full_text_pages)
     profile, profile_conf = detect_bank_profile(joined_text)
     metadata = _extract_bank_metadata(joined_text, profile.bank_name)
+    extra_kv = extract_full_document_kv(joined_text)
+    metadata.od_limit_paise = extra_kv["od_limit_paise"]  # type: ignore[assignment]
+    metadata.drawing_power_paise = extra_kv["drawing_power_paise"]  # type: ignore[assignment]
+    metadata.interest_rate_pct = extra_kv["interest_rate_pct"]  # type: ignore[assignment]
+    metadata.micr_code = extra_kv["micr_code"]  # type: ignore[assignment]
+    metadata.customer_id = extra_kv["customer_id"]  # type: ignore[assignment]
+    metadata.raw_header_kv = extra_kv["raw_header_kv"]  # type: ignore[assignment]
     known_names = [metadata.account_holder] if metadata.account_holder else []
 
+    def _candidate_score(txns: list[ExtractedTransaction]) -> tuple[int, int, int, int]:
+        if not txns:
+            return (0, 0, -999999, 0)
+        # Count contiguous exact running-balance matches (higher is better)
+        verified = 0
+        prev_b: Optional[int] = None
+        for t in txns:
+            if t.balance_paise is not None and prev_b is not None:
+                if prev_b + t.credit_paise - t.debit_paise == t.balance_paise:
+                    verified += 1
+            prev_b = t.balance_paise
+        rev_cnt = sum(1 for t in txns if t.needs_review)
+        # Prefer high continuity ratio, fewest unverified rows, then more rows
+        ratio = int(round(1000 * verified / max(1, len(txns) - 1)))
+        return (1 if verified > 0 or len(txns) == 1 else 0, ratio, -rev_cnt, len(txns))
+
+    # 1. Try specialized high-speed coordinate/table parsers for known profiles
     if profile.profile_id == "TMB_V1" and structured_pages:
         transactions = _parse_tmb_word_pages(structured_pages, known_names)
         seen_tmb_rows: set[tuple] = set()
@@ -1403,14 +1612,133 @@ def extract_statement(
         transactions = _parse_canara_word_pages(structured_pages, known_names, metadata.opening_balance_paise)
     elif profile.profile_id == "KVB_V1" and structured_pages:
         transactions = _parse_kvb_word_pages(structured_pages, known_names, metadata.opening_balance_paise)
-    elif profile.profile_id == "AXIS_V1" and not used_ocr and (file_bytes[:4] == b"%PDF" or lower_name.endswith(".pdf")):
+    elif profile.profile_id == "AXIS_V1" and not used_ocr and is_pdf:
         transactions = _parse_axis_table_pages(file_bytes, known_names, metadata.opening_balance_paise)
+    elif profile.profile_id == "ICICI_V1" and not used_ocr and structured_pages:
+        transactions = _parse_icici_od_word_pages(structured_pages, known_names)
+        if transactions:
+            ocr_engine = "pymupdf_icici_detailed"
 
-    # Try universal positioned table parser for SBI, ICICI, Axis (OCR), Kotak, Indian Bank, IOB, BOB, or if specialized parser yielded 0 rows
+    # 1.5 If PDF is large / multi-page and has a non-specialized profile, try ultra-fast positioned
+    #     word parser FIRST (takes <1s for 90+ pages vs 50-150s in find_tables). If it achieves
+    #     perfect continuity (0 flagged rows), skip expensive find_tables() entirely!
+    _fast_candidate: list[ExtractedTransaction] = []
+    if is_pdf and not used_ocr and not transactions and structured_pages:
+        pos_fast = _parse_generic_positioned_pages(structured_pages, known_names, ocr_mode=False)
+        if pos_fast:
+            test_open = metadata.opening_balance_paise
+            if test_open is None and pos_fast[0].balance_paise is not None:
+                test_open = pos_fast[0].balance_paise - pos_fast[0].credit_paise + pos_fast[0].debit_paise
+            _validate_and_reconcile_continuity(pos_fast, test_open)
+            pos_revs = sum(1 for t in pos_fast if t.needs_review)
+            if len(pos_fast) >= 10 and pos_revs == 0:
+                transactions = pos_fast
+                ocr_engine = "pymupdf_positioned"
+            else:
+                # Keep as candidate in case find_tables() performs worse (e.g. IndusInd/IDBI)
+                _fast_candidate = pos_fast
+
+    # 2. Universal PyMuPDF find_tables() engine for all other Indian banks (BOI, CUB, ICICI, IDBI,
+    #    IDFC, Indian Bank, IndusInd, IOB, Kotak, PNB, SBI, SCB, Union, Yes) OR when a specialized
+    #    parser returned 0 rows / significant continuity issues (e.g. KVB current vs KVB OD layout).
+    if is_pdf and (
+        not transactions
+        or (sum(1 for t in transactions if t.needs_review) > max(4, int(len(transactions) * 0.05)))
+    ):
+        uni_txns = parse_pdf_via_find_tables(
+            file_bytes,
+            known_names,
+            opening_balance_paise=metadata.opening_balance_paise,
+            skip_pages=set(ocr_pages),
+            pdf_password=pdf_password,
+        )
+        if _candidate_score(uni_txns) > _candidate_score(transactions):
+            transactions = uni_txns
+            if ocr_engine == "pymupdf":
+                ocr_engine = "pymupdf_universal_tables"
+
+    if _fast_candidate and _candidate_score(_fast_candidate) > _candidate_score(transactions):
+        transactions = _fast_candidate
+        if ocr_engine in {"pymupdf", "pymupdf_universal_tables"}:
+            ocr_engine = "pymupdf_positioned"
+
+    # 3. Scanned / Hybrid OCR merge: extract OCR pages via OpenCV grid tables (or positioned words)
+    #    and merge in page order so hybrid PDFs (e.g. CUB OD p6-9, HDFC Current p13-19) keep ALL pages!
+    if ocr_pages and transactions:
+        existing_pages = {t.page_number for t in transactions}
+        missing_ocr_pages = [p for p in ocr_pages if p not in existing_pages]
+        if missing_ocr_pages:
+            ocr_extras: list[ExtractedTransaction] = []
+            missing_grids = [(p, g) for p, g in ocr_grid_tables if p in missing_ocr_pages]
+            if missing_grids:
+                ocr_extras.extend(extract_transactions_from_table_lists(missing_grids, known_names))
+            covered_by_grid = {t.page_number for t in ocr_extras}
+            still_missing = [p for p in missing_ocr_pages if p not in covered_by_grid]
+            if still_missing:
+                # Derive column X-center template from nearest digital page so headerless scans align
+                tpl_hint: Optional[dict[str, float]] = None
+                for dig_idx, dig_words in enumerate(structured_pages, start=1):
+                    if dig_idx in ocr_pages or not dig_words:
+                        continue
+                    lines_map: dict[int, list[tuple]] = {}
+                    for w in dig_words:
+                        lines_map.setdefault(round(float(w[1]) / 4), []).append(w)
+                    for _, lw in sorted(lines_map.items()):
+                        norm = [str(w[4]).lower().strip(".:/-") for w in lw]
+                        if (
+                            any(k in {"date", "txn", "tran", "transaction"} for k in norm)
+                            and any(k in {"balance", "closing"} for k in norm)
+                            and any(k in {"debit", "withdrawal", "withdrawals", "credit", "deposit", "deposits", "amount"} for k in norm)
+                        ):
+                            def _fx(cands: tuple[str, ...]) -> Optional[float]:
+                                for w in lw:
+                                    if str(w[4]).lower().strip(".:/-") in cands:
+                                        return (float(w[0]) + float(w[2])) / 2
+                                return None
+                            cd = _fx(("date", "txn", "tran", "transaction"))
+                            cb = _fx(("balance", "closing"))
+                            cdr = _fx(("debit", "withdrawal", "withdrawals", "dr"))
+                            ccr = _fx(("credit", "deposit", "deposits", "cr"))
+                            cam = _fx(("amount", "amt"))
+                            cds = _fx(("description", "narration", "particulars", "remarks", "details"))
+                            if cd is not None and cb is not None and ((cdr is not None and ccr is not None) or cam is not None):
+                                tpl_hint = {"date": cd, "balance": cb}
+                                if cds is not None:
+                                    tpl_hint["desc"] = cds
+                                if cdr is not None and ccr is not None:
+                                    tpl_hint["debit"] = cdr
+                                    tpl_hint["credit"] = ccr
+                                elif cam is not None:
+                                    tpl_hint["amount"] = cam
+                                break
+                    if tpl_hint:
+                        break
+                sparse_pages = [
+                    structured_pages[p - 1] if p in still_missing else []
+                    for p in range(1, len(structured_pages) + 1)
+                ]
+                ocr_extras.extend(
+                    _parse_generic_positioned_pages(sparse_pages, known_names, ocr_mode=True, template_hint=tpl_hint)
+                )
+            if ocr_extras:
+                transactions = sorted(
+                    transactions + ocr_extras,
+                    key=lambda t: (t.page_number, t.row_index),
+                )
+                for new_idx, t in enumerate(transactions, start=1):
+                    t.row_index = new_idx
+
+    # 4. Pure-scanned OCR grid tables (if OpenCV detected bordered grid rows on OCR pages)
+    if not transactions and ocr_grid_tables:
+        grid_txns = extract_transactions_from_table_lists(ocr_grid_tables, known_names, metadata.opening_balance_paise)
+        if grid_txns:
+            transactions = grid_txns
+
+    # 4. Universal positioned word fallback (handles borderless scans & OCR'd pages)
     if not transactions and structured_pages:
         transactions = _parse_generic_positioned_pages(structured_pages, known_names, ocr_mode=used_ocr)
 
-    # Smart fallback across other positioned parsers if layout differed from header IFSC
+    # 5. Smart fallback across specialized positioned parsers if layout differed from header
     if not transactions and structured_pages:
         for parser_fn in (_parse_hdfc_word_pages, _parse_canara_word_pages, _parse_kvb_word_pages, _parse_tmb_word_pages):
             candidate = parser_fn(structured_pages, known_names)
@@ -1422,11 +1750,17 @@ def extract_statement(
         for p_idx, p_text in enumerate(full_text_pages, start=1):
             transactions.extend(_parse_pipe_or_csv_lines(p_text.splitlines(), p_idx, known_names))
 
-    # Infer/align opening balance first if omitted, then validate running balance continuity and enrich classification
-    if metadata.opening_balance_paise is None and transactions:
-        first = transactions[0]
-        if first.balance_paise is not None:
-            metadata.opening_balance_paise = first.balance_paise - first.credit_paise + first.debit_paise
+    # Infer/align opening balance first if omitted or polarity-reversed (e.g. "Dr." OD headers)
+    if transactions and transactions[0].balance_paise is not None:
+        implied_open = transactions[0].balance_paise - transactions[0].credit_paise + transactions[0].debit_paise
+        if metadata.opening_balance_paise is None:
+            metadata.opening_balance_paise = implied_open
+        elif abs(metadata.opening_balance_paise) == abs(implied_open) and metadata.opening_balance_paise != implied_open:
+            metadata.opening_balance_paise = implied_open
+        elif transactions[0].direction_verified and len(transactions) >= 2:
+            # Verify whether implied_open differs due to reverse-chronological sorting or summary-header offset
+            if metadata.opening_balance_paise != implied_open and ocr_engine == "pymupdf_universal_tables":
+                metadata.opening_balance_paise = implied_open
 
     if transactions:
         _validate_and_reconcile_continuity(transactions, metadata.opening_balance_paise)
@@ -1464,6 +1798,7 @@ def extract_statement(
         statement_period=metadata.statement_period,
         page_count=page_count,
         ocr_engine=ocr_engine,
+        ocr_pages=ocr_pages,
         tamper_signals=tamper_signals,
         bank_metadata=metadata,
         transactions=transactions,

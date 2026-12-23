@@ -1,0 +1,61 @@
+services:
+  - type: web
+    name: bankintel-api
+    runtime: docker
+    plan: starter
+    region: singapore
+    dockerContext: .
+    dockerfilePath: services/python-engine/Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: LOCAL_WORKSPACE_ENABLED
+        value: "true"
+      - key: SERVE_WEB_DIST
+        value: "false"
+      - key: SEED_DEMO_ACCOUNTS
+        value: "false"
+      - key: DB_DRIVER
+        value: postgres
+      - key: DATABASE_URL
+        sync: false
+      - key: LOCAL_SESSION_SECRET
+        generateValue: true
+      - key: SERVICE_HMAC_SECRET
+        generateValue: true
+      - key: FIELD_ENCRYPTION_KEY
+        sync: false
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        sync: false
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      - key: WEB_ALLOWED_ORIGINS
+        sync: false
+      - key: WEB_ALLOWED_ORIGIN_REGEX
+        value: "^https://.*\\.vercel\\.app$"
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ANTHROPIC_MODEL
+        value: claude-sonnet-4-5-20250929
+      - key: DEFAULT_BILLING_MODE
+        value: annual_subscription
+      - key: DEFAULT_ANNUAL_PRICE_PAISE
+        value: "15000000"
+      - key: DEFAULT_TRIAL_LIMIT
+        value: "3"
+      - key: DEFAULT_OPERATION_PRICE_PAISE
+        value: "0"
+      - key: RAW_RETENTION_DAYS
+        value: "7"
+      - key: ARCHIVE_RETENTION_DAYS
+        value: "7"
+      - key: PURGE_INTERVAL_SECONDS
+        value: "86400"
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false

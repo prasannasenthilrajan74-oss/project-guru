@@ -1,6 +1,6 @@
 import { FormEvent, useState } from "react";
 import { AuditEntry } from "../types";
-import { fmtDate, rupees } from "../lib/api";
+import { apiUrl, fmtDate, rupees } from "../lib/api";
 
 export function Badge({ label, tone }: { label: string; tone?: "green" | "amber" | "red" | "blue" | "slate" }) {
   const autoTone =
@@ -120,7 +120,7 @@ export function Login({
     const formEl = e.currentTarget;
     const form = new FormData(formEl);
     try {
-      const res = await fetch("/local/enquiry", {
+      const res = await fetch(apiUrl("/local/enquiry"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

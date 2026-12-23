@@ -24,6 +24,7 @@ from app.security import crypto, waf_middleware
 @pytest.fixture(autouse=True)
 def _isolated_security_state(tmp_path, monkeypatch):
     """Isolate SQLite DB, rate-limit buckets, WAF event buffer, and env flags per test."""
+    monkeypatch.setenv("SEED_DEMO_ACCOUNTS", "true")
     monkeypatch.setattr(local_gateway, "DB_PATH", tmp_path / "sec_suite.sqlite")
     local_gateway._RATE_BUCKETS.clear()
     local_gateway._FAILED_LOGINS.clear()
@@ -305,19 +306,16 @@ def test_privacy_purge_expired_redacts_raw_pii_preserving_totals() -> None:
     with local_gateway._connect() as db:
         db.execute("UPDATE local_statements SET created_at=? WHERE id=?", (old_ts, stmt_id))
 
-    purge = client.post("/local/admin/privacy/purge-expired?days=30", headers=admin_headers)
+    purge = client.post("/local/admin/privacy/purge-expired?days=7", headers=admin_headers)
     assert purge.status_code == 200
     assert purge.json()["purged_statements"] == 1
-    assert purge.json()["redacted_accounts"] == 1
-    assert purge.json()["redacted_transactions"] >= 1
+    assert purge.json()["hard_deleted"] is True
 
     with local_gateway._connect() as db:
-        row = db.execute("SELECT payload FROM local_statements WHERE id=?", (stmt_id,)).fetchone()
-    decrypted = crypto.decrypt_json_blob(row["payload"], aad=f"stmt:{stmt_id}")
-    assert decrypted["extraction"]["bank_metadata"]["account_number_raw"] is None
-    assert decrypted["extraction"]["transactions"][0]["description_raw"] == decrypted["extraction"]["transactions"][0]["description_masked"]
-    assert "9876543210" not in decrypted["extraction"]["transactions"][0]["description_raw"]
-    assert decrypted["analysis"]["total_debits_paise"] == expected_debits
+        row = db.execute("SELECT id FROM local_statements WHERE id=?", (stmt_id,)).fetchone()
+    assert row is None
+    missing = client.get(f"/local/statements/{stmt_id}", headers=user_headers)
+    assert missing.status_code == 404
 
 
 # ============================================================================
@@ -468,7 +466,7 @@ def test_waf_login_rate_limiter_triggers_429_with_retry_after(monkeypatch) -> No
 # ============================================================================
 def test_ai_gateway_neutralizes_indirect_prompt_injection_and_bounds_redos() -> None:
     class _SpyProvider:
-        name = "gemini"
+        name = "anthropic_claude"
 
         def __init__(self) -> None:
             self.last_user_prompt = ""

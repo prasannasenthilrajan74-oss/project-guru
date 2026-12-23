@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { AdminPortal } from "./components/AdminPortal";
 import { Badge, Login, Metric, Step } from "./components/Shared";
 import { StatementsPage } from "./components/StatementsPage";
-import { createApiClient, downloadWithAuth, fmtDate, rupees } from "./lib/api";
+import { apiUrl, createApiClient, downloadWithAuth, fmtDate, rupees } from "./lib/api";
 import {
   AuditEntry,
   CombinedReport,
@@ -117,7 +117,7 @@ function App() {
 
   function signOut() {
     if (token) {
-      void fetch("/local/logout", {
+      void fetch(apiUrl("/local/logout"), {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => undefined);
@@ -175,7 +175,7 @@ function App() {
     setLoading(true);
     const form = new FormData(event.currentTarget);
     try {
-      const res = await fetch("/local/login", {
+      const res = await fetch(apiUrl("/local/login"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -211,7 +211,7 @@ function App() {
     setLoading(true);
     const form = new FormData(event.currentTarget);
     try {
-      const res = await fetch("/local/activate-license", {
+      const res = await fetch(apiUrl("/local/activate-license"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -687,6 +687,12 @@ function App() {
             <span className="role-chip">{user.role}</span>
           </div>
         </header>
+        {user.read_only && (
+          <div className="notice warning" role="status" style={{ margin: "12px 24px 0" }}>
+            <strong>Read-only access:</strong>{" "}
+            {user.read_only_reason || "Your subscription or trial has expired. You can view and download saved reports; renew to run new analyses."}
+          </div>
+        )}
 
         <div className="page-content">
           <div className="welcome-row">
@@ -860,6 +866,8 @@ function App() {
                   selected={selected}
                   pendingBatch={pendingBatch}
                   loading={loading}
+                  readOnly={Boolean(user.read_only)}
+                  readOnlyReason={user.read_only_reason || undefined}
                   includeAi={includeAi}
                   setIncludeAi={setIncludeAi}
                   reportMode={reportMode}
