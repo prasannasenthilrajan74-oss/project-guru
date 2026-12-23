@@ -2,7 +2,7 @@ services:
   - type: web
     name: bankintel-api
     runtime: docker
-    plan: starter
+    plan: free
     region: singapore
     dockerContext: .
     dockerfilePath: services/python-engine/Dockerfile
