@@ -9,7 +9,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY services/python-engine/requirements.txt ./services/python-engine/requirements.txt
-RUN pip install --no-cache-dir -r ./services/python-engine/requirements.txt
+RUN pip install --no-cache-dir -r ./services/python-engine/requirements.txt \
+    && pip uninstall -y opencv-python \
+    && pip install --no-cache-dir --force-reinstall --no-deps opencv-python-headless>=4.9.0
 
 COPY services/python-engine ./services/python-engine
 

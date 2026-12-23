@@ -38,7 +38,7 @@ def main() -> None:
             file=sys.stderr,
         )
         sys.exit(1)
-    if not WEB_DIST.exists():
+    if os.getenv("SERVE_WEB_DIST", "").lower() in {"1", "true", "yes"} and not WEB_DIST.exists():
         print(
             "WARNING: apps/web/dist not found. Run `npm run build` first to serve the Web UI.",
             file=sys.stderr,
