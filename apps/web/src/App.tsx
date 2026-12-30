@@ -95,6 +95,7 @@ function App() {
   const [remainingSeconds, setRemainingSeconds] = useState(SESSION_TIMEOUT_SECONDS);
   const lastActivityRef = useRef<number>(Date.now());
   const signOutRef = useRef<() => void>(() => undefined);
+  const loginUserRef = useRef<User | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       return localStorage.getItem("bankintel_sidebar_collapsed") === "1";
@@ -246,9 +247,9 @@ function App() {
 
   const api = useMemo(() => createApiClient(token, signOut), [token]);
 
-  async function refresh() {
+  async function refresh(knownUser?: User) {
     if (!token) return;
-    const me: User = await api("/local/me").then((r) => r.json());
+    const me: User = knownUser || (await api("/local/me").then((r) => r.json()));
     setUser(me);
     if (me.role === "admin") {
       const [companyRows, userRows, summary, audit] = await Promise.all([
@@ -279,7 +280,9 @@ function App() {
 
   useEffect(() => {
     if (token) {
-      refresh().catch((e) => setError((e as Error).message));
+      const known = loginUserRef.current;
+      loginUserRef.current = null;
+      refresh(known || undefined).catch((e) => setError((e as Error).message));
     }
   }, [token]);
 
@@ -307,6 +310,7 @@ function App() {
         throw new Error(data.detail || "Could not sign in");
       }
       sessionStorage.setItem("bankintel_token", data.token);
+      loginUserRef.current = data.user;
       setToken(data.token);
       setUser(data.user);
       setPage(data.user?.role === "admin" ? "Overview" : "Statements");
@@ -338,6 +342,7 @@ function App() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "License activation failed");
       sessionStorage.setItem("bankintel_token", data.token);
+      loginUserRef.current = data.user;
       setToken(data.token);
       setUser(data.user);
       setMessage("License activated successfully.");

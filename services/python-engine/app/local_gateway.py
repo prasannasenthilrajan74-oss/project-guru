@@ -641,10 +641,10 @@ def _parse_permissions(raw: str | list[str] | None) -> list[str]:
         return []
 
 
-def _make_token(user: dict, client_type: str = "web") -> str:
+def _make_token(user: dict, client_type: str = "web", db=None) -> str:
     session_id = str(uuid.uuid4())
     now_iso = datetime.now(timezone.utc).isoformat()
-    with _connect() as db:
+    if db is not None:
         db.execute(
             "UPDATE local_sessions SET active=0, replaced_reason=? WHERE user_id=? AND active=1",
             (f"Replaced by new {client_type} login", user["id"]),
@@ -653,6 +653,16 @@ def _make_token(user: dict, client_type: str = "web") -> str:
             "INSERT INTO local_sessions (id,user_id,license_id,active,created_at,client_type,last_seen_at) VALUES (?,?,?,1,?,?,?)",
             (session_id, user["id"], user.get("license_id"), now_iso, client_type, now_iso),
         )
+    else:
+        with _connect() as own_db:
+            own_db.execute(
+                "UPDATE local_sessions SET active=0, replaced_reason=? WHERE user_id=? AND active=1",
+                (f"Replaced by new {client_type} login", user["id"]),
+            )
+            own_db.execute(
+                "INSERT INTO local_sessions (id,user_id,license_id,active,created_at,client_type,last_seen_at) VALUES (?,?,?,1,?,?,?)",
+                (session_id, user["id"], user.get("license_id"), now_iso, client_type, now_iso),
+            )
     payload = {"sub": user["id"], "sid": session_id, "exp": int(time.time()) + 60 * 60 * 12}
     raw = json.dumps(payload, separators=(",", ":")).encode()
     body = base64.urlsafe_b64encode(raw).decode().rstrip("=")
@@ -684,24 +694,23 @@ def current_user(authorization: Optional[str] = Header(default=None)) -> dict:
         if not user:
             raise HTTPException(401, "Session was replaced by a newer login or revoked")
         db.execute("UPDATE local_sessions SET last_seen_at=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), user["session_id"]))
-    if user["status"] != "active":
-        raise HTTPException(403, "This account is inactive or suspended")
-    result = dict(user)
-    result["permissions"] = _parse_permissions(result.get("permissions"))
-    result["mfa_enabled"] = bool(result.get("mfa_enabled"))
-    result["read_only"] = False
-    result["read_only_reason"] = None
-    if result["role"] == "user":
-        with _connect() as db:
+        if user["status"] != "active":
+            raise HTTPException(403, "This account is inactive or suspended")
+        result = dict(user)
+        result["permissions"] = _parse_permissions(result.get("permissions"))
+        result["mfa_enabled"] = bool(result.get("mfa_enabled"))
+        result["read_only"] = False
+        result["read_only_reason"] = None
+        if result["role"] == "user":
             lic = db.execute("SELECT * FROM local_licenses WHERE user_id=?", (result["id"],)).fetchone()
             company = db.execute("SELECT status FROM local_companies WHERE id=?", (result.get("company_id"),)).fetchone()
-        if not lic or lic["status"] != "active":
-            raise HTTPException(403, "Your license is suspended or revoked")
-        if company and company["status"] != "active":
-            raise HTTPException(403, "Company access is suspended")
-        if lic["expires_at"] <= datetime.now(timezone.utc).isoformat():
-            result["read_only"] = True
-            result["read_only_reason"] = "Your subscription or trial has expired. You have read-only access to view and download existing reports."
+            if not lic or lic["status"] != "active":
+                raise HTTPException(403, "Your license is suspended or revoked")
+            if company and company["status"] != "active":
+                raise HTTPException(403, "Company access is suspended")
+            if lic["expires_at"] <= datetime.now(timezone.utc).isoformat():
+                result["read_only"] = True
+                result["read_only_reason"] = "Your subscription or trial has expired. You have read-only access to view and download existing reports."
     return result
 
 
@@ -958,20 +967,19 @@ def login(body: LoginBody, request: Request) -> dict:
         prior_active = db.execute(
             "SELECT client_type FROM local_sessions WHERE user_id=? AND active=1", (row["id"],)
         ).fetchone()
-
-    user = {
-        "id": row["id"],
-        "email": row["email"],
-        "name": row["name"],
-        "role": row["role"],
-        "company_id": row["company_id"],
-        "license_id": license_id,
-        "permissions": _parse_permissions(row["permissions"]),
-        "mfa_enabled": bool(row["mfa_enabled"]),
-        "read_only": read_only,
-        "read_only_reason": read_only_reason,
-    }
-    token = _make_token(user, body.client_type)
+        user = {
+            "id": row["id"],
+            "email": row["email"],
+            "name": row["name"],
+            "role": row["role"],
+            "company_id": row["company_id"],
+            "license_id": license_id,
+            "permissions": _parse_permissions(row["permissions"]),
+            "mfa_enabled": bool(row["mfa_enabled"]),
+            "read_only": read_only,
+            "read_only_reason": read_only_reason,
+        }
+        token = _make_token(user, body.client_type, db=db)
     return {
         "token": token,
         "user": user,

@@ -1,9 +1,13 @@
 """Database adapter enabling seamless SQLite (local/tests) and Neon/PostgreSQL (production)."""
 from __future__ import annotations
 
+import atexit
 import os
+import queue
 import re
 import sqlite3
+import threading
+import time
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
@@ -165,11 +169,104 @@ class _PgCursor:
         return iter(self.fetchall())
 
 
+class _SimplePgPool:
+    """Zero-dependency thread-safe LIFO connection pool for Neon/PostgreSQL (PgBouncer-safe)."""
+
+    def __init__(self, db_url: str, max_size: int = 8, max_idle_seconds: float = 180.0) -> None:
+        self._db_url = db_url
+        self._max_size = max(1, max_size)
+        self._max_idle_seconds = max_idle_seconds
+        self._idle: queue.LifoQueue[tuple[Any, float]] = queue.LifoQueue(maxsize=self._max_size)
+
+    def _new_conn(self) -> Any:
+        # prepare_threshold=None disables server-side prepared statements (recommended for Neon -pooler / PgBouncer)
+        return psycopg.connect(self._db_url, connect_timeout=15, prepare_threshold=None)
+
+    def acquire(self) -> Any:
+        now = time.monotonic()
+        while True:
+            try:
+                conn, last_used = self._idle.get_nowait()
+            except queue.Empty:
+                return self._new_conn()
+            if getattr(conn, "closed", False) or getattr(conn, "broken", False) or (now - last_used > self._max_idle_seconds):
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                continue
+            return conn
+
+    def release(self, conn: Any) -> None:
+        if getattr(conn, "closed", False) or getattr(conn, "broken", False):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            return
+        try:
+            # Ensure no lingering open transaction before returning connection to pool
+            info = getattr(conn, "info", None)
+            if info is not None and getattr(info, "transaction_status", 0) != 0:
+                conn.rollback()
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            return
+        try:
+            self._idle.put_nowait((conn, time.monotonic()))
+        except queue.Full:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def close_all(self) -> None:
+        while True:
+            try:
+                conn, _ = self._idle.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+_POOLS_LOCK = threading.Lock()
+_PG_POOLS: dict[str, _SimplePgPool] = {}
+
+
+def _get_pg_pool(db_url: str) -> _SimplePgPool:
+    with _POOLS_LOCK:
+        pool = _PG_POOLS.get(db_url)
+        if pool is None:
+            max_size = max(1, int(os.getenv("DB_POOL_MAX_SIZE", "8")))
+            pool = _SimplePgPool(db_url, max_size=max_size)
+            _PG_POOLS[db_url] = pool
+        return pool
+
+
+def close_all_pg_pools() -> None:
+    with _POOLS_LOCK:
+        pools = list(_PG_POOLS.values())
+        _PG_POOLS.clear()
+    for pool in pools:
+        pool.close_all()
+
+
+atexit.register(close_all_pg_pools)
+
+
 class _PgConnectionWrapper:
     """Context-manager wrapper matching sqlite3.Connection's commit/rollback/execute contract."""
 
-    def __init__(self, conn: Any) -> None:
+    def __init__(self, conn: Any, pool: _SimplePgPool | None = None) -> None:
         self._conn = conn
+        self._pool = pool
+        self._released = False
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> _PgCursor:
         translated = translate_sqlite_sql_to_postgres(sql)
@@ -189,7 +286,13 @@ class _PgConnectionWrapper:
         self._conn.rollback()
 
     def close(self) -> None:
-        self._conn.close()
+        if self._released:
+            return
+        self._released = True
+        if self._pool is not None:
+            self._pool.release(self._conn)
+        else:
+            self._conn.close()
 
     def __enter__(self) -> "_PgConnectionWrapper":
         return self
@@ -200,20 +303,26 @@ class _PgConnectionWrapper:
                 self._conn.commit()
             else:
                 self._conn.rollback()
+        except Exception:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
         finally:
-            self._conn.close()
+            self.close()
 
 
 def connect_db(sqlite_path: Path) -> Any:
-    """Return a Neon/PostgreSQL connection if DATABASE_URL is configured, else local SQLite."""
+    """Return a pooled Neon/PostgreSQL connection if DATABASE_URL is configured, else local SQLite."""
     if is_postgres_configured():
         if psycopg is None:
             raise RuntimeError("psycopg[binary] is required for Neon/PostgreSQL connections.")
         db_url = _normalize_pg_url(os.getenv("DATABASE_URL", ""))
         if not db_url:
             raise RuntimeError("DATABASE_URL must be set when DB_DRIVER=postgres.")
-        conn = psycopg.connect(db_url, connect_timeout=15)
-        return _PgConnectionWrapper(conn)
+        pool = _get_pg_pool(db_url)
+        conn = pool.acquire()
+        return _PgConnectionWrapper(conn, pool=pool)
 
     sqlite_path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(sqlite_path, timeout=15.0)

@@ -116,7 +116,7 @@ export function AdminPortal({
   const [auditCompanyFilter, setAuditCompanyFilter] = useState("all");
   const [selectedAudit, setSelectedAudit] = useState<AuditEntry | null>(null);
 
-  async function loadExtendedAdminData() {
+  async function loadExtendedAdminData(targetPage: Page = page, forceAll = false) {
     const errors: string[] = [];
     const fetchJson = async (label: string, path: string) => {
       try {
@@ -128,46 +128,82 @@ export function AdminPortal({
       }
     };
 
-    const [h, u, s, l, inv, al, sb] = await Promise.allSettled([
-      fetchJson("System health", "/local/admin/health"),
-      fetchJson("Usage", "/local/admin/reports-usage"),
-      fetchJson("Sessions", "/local/admin/sessions"),
-      fetchJson("Ledger", "/local/admin/ledger"),
-      fetchJson("Invoices", "/local/admin/invoices"),
-      fetchJson("Alerts", "/local/admin/alerts"),
-      fetchJson("Supported banks", "/local/admin/supported-banks"),
-    ]);
+    const tasks: Promise<void>[] = [];
 
-    if (h.status === "fulfilled") setHealth(h.value);
-    if (u.status === "fulfilled") {
-      setUsageRows(u.value.companies || []);
-      setOcrEngines(u.value.ocr_engines || {});
-    }
-    if (s.status === "fulfilled") setSessions(s.value);
-    if (l.status === "fulfilled") setLedger(l.value);
-    if (inv.status === "fulfilled") setInvoices(inv.value);
-    if (al.status === "fulfilled") setAlerts(al.value);
-    if (sb.status === "fulfilled") setSupportedBanks(sb.value);
-
-    const extraCalls: Promise<void>[] = [];
-    if (hasPerm("file_access")) {
-      extraCalls.push(
-        fetchJson("Files", "/local/admin/files")
-          .then((f) => setFiles(f))
+    if (forceAll || targetPage === "Overview") {
+      tasks.push(
+        fetchJson("System health", "/local/admin/health")
+          .then((h) => setHealth(h))
           .catch(() => undefined)
       );
+      if (forceAll || supportedBanks.length === 0) {
+        tasks.push(
+          fetchJson("Supported banks", "/local/admin/supported-banks")
+            .then((sb) => setSupportedBanks(sb))
+            .catch(() => undefined)
+        );
+      }
     }
-    if (hasPerm("archive_retrieve")) {
-      extraCalls.push(
-        fetchJson("Archive", "/local/admin/archive")
-          .then((arch) => {
-            setArchiveFiles(arch.archived_files || []);
-            setArchiveRequests(arch.retrieval_requests || []);
+
+    if (forceAll || targetPage === "Reports & usage") {
+      tasks.push(
+        fetchJson("Usage", "/local/admin/reports-usage")
+          .then((u) => {
+            setUsageRows(u.companies || []);
+            setOcrEngines(u.ocr_engines || {});
           })
           .catch(() => undefined)
       );
     }
-    if (extraCalls.length) await Promise.allSettled(extraCalls);
+
+    if (forceAll || targetPage === "Users & licenses") {
+      tasks.push(
+        fetchJson("Sessions", "/local/admin/sessions")
+          .then((s) => setSessions(s))
+          .catch(() => undefined)
+      );
+    }
+
+    if (forceAll || targetPage === "Billing & ledger") {
+      tasks.push(
+        fetchJson("Ledger", "/local/admin/ledger")
+          .then((l) => setLedger(l))
+          .catch(() => undefined),
+        fetchJson("Invoices", "/local/admin/invoices")
+          .then((inv) => setInvoices(inv))
+          .catch(() => undefined)
+      );
+    }
+
+    if (forceAll || targetPage === "Activity") {
+      tasks.push(
+        fetchJson("Alerts", "/local/admin/alerts")
+          .then((al) => setAlerts(al))
+          .catch(() => undefined)
+      );
+    }
+
+    if (forceAll || targetPage === "Files & archive") {
+      if (hasPerm("file_access")) {
+        tasks.push(
+          fetchJson("Files", "/local/admin/files")
+            .then((f) => setFiles(f))
+            .catch(() => undefined)
+        );
+      }
+      if (hasPerm("archive_retrieve")) {
+        tasks.push(
+          fetchJson("Archive", "/local/admin/archive")
+            .then((arch) => {
+              setArchiveFiles(arch.archived_files || []);
+              setArchiveRequests(arch.retrieval_requests || []);
+            })
+            .catch(() => undefined)
+        );
+      }
+    }
+
+    if (tasks.length) await Promise.allSettled(tasks);
 
     if (errors.length) {
       onError(`Some panels could not refresh — ${errors[0]}${errors.length > 1 ? ` (+${errors.length - 1} more)` : ""}`);
@@ -175,11 +211,11 @@ export function AdminPortal({
   }
 
   useEffect(() => {
-    void loadExtendedAdminData();
+    void loadExtendedAdminData(page, false);
   }, [page]);
 
   async function refreshAll() {
-    await Promise.all([onRefreshCore(), loadExtendedAdminData()]);
+    await Promise.all([onRefreshCore(), loadExtendedAdminData(page, false)]);
   }
 
   // --- Company Handlers ---

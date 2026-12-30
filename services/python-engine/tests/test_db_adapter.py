@@ -62,3 +62,62 @@ def test_pg_row_supports_int_and_key_lookup():
     assert r["amount"] == 50000
     assert dict(r) == {"id": "abc", "amount": 50000}
     assert r.get("missing", 42) == 42
+
+
+def test_simple_pg_pool_reuse_rollback_and_discard():
+    from types import SimpleNamespace
+    from app.db_adapter import _PgConnectionWrapper, _SimplePgPool
+
+    created = []
+
+    class FakeConn:
+        def __init__(self):
+            self.closed = False
+            self.broken = False
+            self.commits = 0
+            self.rollbacks = 0
+            self.info = SimpleNamespace(transaction_status=0)
+            created.append(self)
+
+        def commit(self):
+            self.commits += 1
+            self.info.transaction_status = 0
+
+        def rollback(self):
+            self.rollbacks += 1
+            self.info.transaction_status = 0
+
+        def close(self):
+            self.closed = True
+
+    pool = _SimplePgPool("postgresql://fake", max_size=2, max_idle_seconds=60.0)
+    pool._new_conn = FakeConn  # type: ignore[method-assign]
+
+    # Borrow & release via context manager -> reused on second acquire
+    with _PgConnectionWrapper(pool.acquire(), pool=pool):
+        pass
+    assert len(created) == 1
+    assert created[0].commits == 1
+    assert created[0].closed is False
+
+    c2 = pool.acquire()
+    assert c2 is created[0]
+
+    # Lingering open transaction gets rolled back before pooling
+    c2.info.transaction_status = 1
+    pool.release(c2)
+    assert c2.rollbacks == 1
+
+    # Broken connection is discarded & closed instead of reused
+    c3 = pool.acquire()
+    assert c3 is c2
+    c3.broken = True
+    pool.release(c3)
+    assert c3.closed is True
+
+    c4 = pool.acquire()
+    assert c4 is not c3
+    assert len(created) == 2
+    pool.release(c4)
+    pool.close_all()
+    assert c4.closed is True
