@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AdminPortal } from "./components/AdminPortal";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import {
@@ -8,6 +8,7 @@ import {
   IconChat,
   IconCheck,
   IconChevronRight,
+  IconClock,
   IconFolder,
   IconHome,
   IconLock,
@@ -20,6 +21,7 @@ import {
   IconSun,
   IconUsers,
 } from "./components/Icons";
+import { PasswordInput } from "./components/PasswordInput";
 import { Badge, Login, Metric, Step } from "./components/Shared";
 import { StatementsPage } from "./components/StatementsPage";
 import { apiUrl, createApiClient, downloadWithAuth, fmtDate, rupees } from "./lib/api";
@@ -48,6 +50,16 @@ const adminPages: Page[] = [
   "Reports & usage",
   "Activity",
 ];
+
+const SESSION_TIMEOUT_SECONDS = 15 * 60;
+const SESSION_WARNING_SECONDS = 60;
+
+const formatCountdown = (seconds: number): string => {
+  const safe = Math.max(0, seconds);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+};
 
 const isDesktopClient = (): boolean =>
   typeof window !== "undefined" && Boolean((window as unknown as Record<string, unknown>).__TAURI_INTERNALS__);
@@ -80,6 +92,9 @@ function App() {
   const [pendingBatch, setPendingBatch] = useState<{ ids: string[]; names: string[] } | null>(null);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; filename: string } | null>(null);
+  const [remainingSeconds, setRemainingSeconds] = useState(SESSION_TIMEOUT_SECONDS);
+  const lastActivityRef = useRef<number>(Date.now());
+  const signOutRef = useRef<() => void>(() => undefined);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       return localStorage.getItem("bankintel_sidebar_collapsed") === "1";
@@ -182,7 +197,52 @@ function App() {
     setUser(null);
     setSelected(null);
     setMfaPrompt(false);
+    setRemainingSeconds(SESSION_TIMEOUT_SECONDS);
   }
+
+  signOutRef.current = signOut;
+
+  function resetSessionTimer() {
+    lastActivityRef.current = Date.now();
+    setRemainingSeconds(SESSION_TIMEOUT_SECONDS);
+  }
+
+  useEffect(() => {
+    if (!token || !user) return;
+    lastActivityRef.current = Date.now();
+    setRemainingSeconds(SESSION_TIMEOUT_SECONDS);
+
+    const onActivity = () => {
+      const elapsed = Math.floor((Date.now() - lastActivityRef.current) / 1000);
+      const remaining = SESSION_TIMEOUT_SECONDS - elapsed;
+      if (remaining > SESSION_WARNING_SECONDS) {
+        lastActivityRef.current = Date.now();
+      }
+    };
+
+    const events: (keyof WindowEventMap)[] = ["mousemove", "keydown", "click", "scroll", "touchstart"];
+    for (const ev of events) {
+      window.addEventListener(ev, onActivity, { passive: true });
+    }
+
+    const timerId = window.setInterval(() => {
+      const elapsed = Math.floor((Date.now() - lastActivityRef.current) / 1000);
+      const remaining = Math.max(0, SESSION_TIMEOUT_SECONDS - elapsed);
+      setRemainingSeconds(remaining);
+      if (remaining === 0) {
+        window.clearInterval(timerId);
+        signOutRef.current();
+        setMessage("You were signed out automatically after 15 minutes of inactivity.");
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timerId);
+      for (const ev of events) {
+        window.removeEventListener(ev, onActivity);
+      }
+    };
+  }, [token, user?.id]);
 
   const api = useMemo(() => createApiClient(token, signOut), [token]);
 
@@ -797,6 +857,16 @@ function App() {
           <div className="top-actions">
             <button
               type="button"
+              className={`session-timer-pill ${remainingSeconds <= 120 ? "warning" : ""}`}
+              onClick={resetSessionTimer}
+              title="Auto sign-out countdown due to inactivity. Click to reset timer."
+              aria-label={`Auto sign-out in ${formatCountdown(remainingSeconds)}. Click to reset.`}
+            >
+              <IconClock size={16} />
+              <span>{formatCountdown(remainingSeconds)}</span>
+            </button>
+            <button
+              type="button"
               className="theme-toggle-btn"
               onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
               aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
@@ -1264,17 +1334,37 @@ function App() {
         onConfirm={() => void confirmDeleteStatement()}
       />
 
+      {token && user && remainingSeconds <= SESSION_WARNING_SECONDS && (
+        <div className="modal-backdrop" role="alertdialog" aria-modal="true" aria-labelledby="timeout-dialog-title">
+          <div className="modal-card">
+            <h3 id="timeout-dialog-title">Signing Out Soon</h3>
+            <p className="confirm-dialog-message">
+              For your security, you will be signed out automatically in{" "}
+              <strong>{remainingSeconds} second{remainingSeconds === 1 ? "" : "s"}</strong> due to inactivity.
+            </p>
+            <div className="confirm-dialog-actions">
+              <button type="button" className="secondary-button" onClick={signOut}>
+                Sign Out Now
+              </button>
+              <button type="button" className="primary-button" onClick={resetSessionTimer} autoFocus>
+                Stay Signed In
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showPasswordModal && (
         <div className="modal-backdrop" onClick={() => setShowPasswordModal(false)}>
           <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={handleChangePassword}>
             <h3>Change Password</h3>
             <label className="field-label">
               Current password
-              <input name="current_password" type="password" required />
+              <PasswordInput name="current_password" placeholder="Enter current password" required autoComplete="current-password" />
             </label>
             <label className="field-label">
               New password (min 10 characters)
-              <input name="new_password" type="password" minLength={10} required />
+              <PasswordInput name="new_password" placeholder="Enter new password" minLength={10} required autoComplete="new-password" />
             </label>
             <div className="button-row" style={{ marginTop: 14 }}>
               <button type="button" className="secondary-button" onClick={() => setShowPasswordModal(false)}>

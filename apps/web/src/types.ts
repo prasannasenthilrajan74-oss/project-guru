@@ -328,7 +328,7 @@ export type AdminHealth = {
   engine_version: string;
   database: { driver: string; size_kb: number; status: string };
   storage: { free_gb: number; retention_days: number };
-  ai_gateway: { provider: string; gemini_configured: boolean; privacy_masking: string };
+  ai_gateway: { provider: string; claude_configured: boolean; privacy_masking: string };
   payments: { provider: string; mode: string };
   active_sessions: number;
   review_queue_documents: number;

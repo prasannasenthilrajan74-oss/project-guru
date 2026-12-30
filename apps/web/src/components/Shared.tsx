@@ -2,6 +2,7 @@ import { FormEvent, useState } from "react";
 import { AuditEntry } from "../types";
 import { apiUrl, fmtDate, rupees } from "../lib/api";
 import { IconMoon, IconSun } from "./Icons";
+import { PasswordInput } from "./PasswordInput";
 
 export function Badge({ label, tone }: { label: string; tone?: "green" | "amber" | "red" | "blue" | "slate" }) {
   const autoTone =
@@ -200,7 +201,7 @@ export function Login({
             </label>
             <label className="field-label">
               Password
-              <input name="password" type="password" placeholder="Enter your password" required autoComplete="current-password" />
+              <PasswordInput name="password" placeholder="Enter your password" required autoComplete="current-password" />
             </label>
             {mfaPrompt && (
               <label className="field-label">
@@ -222,7 +223,7 @@ export function Login({
             </label>
             <label className="field-label">
               Password
-              <input name="password" type="password" required autoComplete="current-password" />
+              <PasswordInput name="password" placeholder="Enter your password" required autoComplete="current-password" />
             </label>
             <label className="field-label">
               License Key

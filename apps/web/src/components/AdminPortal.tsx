@@ -18,6 +18,7 @@ import {
   SupportedBank,
   User,
 } from "../types";
+import { PasswordInput } from "./PasswordInput";
 import { AuditRow, Badge, Metadata, Metric, Step } from "./Shared";
 
 const ALL_PERMS = [
@@ -116,36 +117,60 @@ export function AdminPortal({
   const [selectedAudit, setSelectedAudit] = useState<AuditEntry | null>(null);
 
   async function loadExtendedAdminData() {
-    try {
-      const [h, u, s, l, inv, al, sb] = await Promise.all([
-        api("/local/admin/health").then((r) => r.json()),
-        api("/local/admin/reports-usage").then((r) => r.json()),
-        api("/local/admin/sessions").then((r) => r.json()),
-        api("/local/admin/ledger").then((r) => r.json()),
-        api("/local/admin/invoices").then((r) => r.json()),
-        api("/local/admin/alerts").then((r) => r.json()),
-        api("/local/admin/supported-banks").then((r) => r.json()),
-      ]);
-      setHealth(h);
-      setUsageRows(u.companies || []);
-      setOcrEngines(u.ocr_engines || {});
-      setSessions(s);
-      setLedger(l);
-      setInvoices(inv);
-      setAlerts(al);
-      setSupportedBanks(sb);
+    const errors: string[] = [];
+    const fetchJson = async (label: string, path: string) => {
+      try {
+        const res = await api(path);
+        return await res.json();
+      } catch (e) {
+        errors.push(`${label}: ${(e as Error).message}`);
+        throw e;
+      }
+    };
 
-      if (hasPerm("file_access")) {
-        const f = await api("/local/admin/files").then((r) => r.json());
-        setFiles(f);
-      }
-      if (hasPerm("archive_retrieve")) {
-        const arch = await api("/local/admin/archive").then((r) => r.json());
-        setArchiveFiles(arch.archived_files || []);
-        setArchiveRequests(arch.retrieval_requests || []);
-      }
-    } catch (e) {
-      onError((e as Error).message);
+    const [h, u, s, l, inv, al, sb] = await Promise.allSettled([
+      fetchJson("System health", "/local/admin/health"),
+      fetchJson("Usage", "/local/admin/reports-usage"),
+      fetchJson("Sessions", "/local/admin/sessions"),
+      fetchJson("Ledger", "/local/admin/ledger"),
+      fetchJson("Invoices", "/local/admin/invoices"),
+      fetchJson("Alerts", "/local/admin/alerts"),
+      fetchJson("Supported banks", "/local/admin/supported-banks"),
+    ]);
+
+    if (h.status === "fulfilled") setHealth(h.value);
+    if (u.status === "fulfilled") {
+      setUsageRows(u.value.companies || []);
+      setOcrEngines(u.value.ocr_engines || {});
+    }
+    if (s.status === "fulfilled") setSessions(s.value);
+    if (l.status === "fulfilled") setLedger(l.value);
+    if (inv.status === "fulfilled") setInvoices(inv.value);
+    if (al.status === "fulfilled") setAlerts(al.value);
+    if (sb.status === "fulfilled") setSupportedBanks(sb.value);
+
+    const extraCalls: Promise<void>[] = [];
+    if (hasPerm("file_access")) {
+      extraCalls.push(
+        fetchJson("Files", "/local/admin/files")
+          .then((f) => setFiles(f))
+          .catch(() => undefined)
+      );
+    }
+    if (hasPerm("archive_retrieve")) {
+      extraCalls.push(
+        fetchJson("Archive", "/local/admin/archive")
+          .then((arch) => {
+            setArchiveFiles(arch.archived_files || []);
+            setArchiveRequests(arch.retrieval_requests || []);
+          })
+          .catch(() => undefined)
+      );
+    }
+    if (extraCalls.length) await Promise.allSettled(extraCalls);
+
+    if (errors.length) {
+      onError(`Some panels could not refresh — ${errors[0]}${errors.length > 1 ? ` (+${errors.length - 1} more)` : ""}`);
     }
   }
 
@@ -986,7 +1011,7 @@ export function AdminPortal({
                 </label>
                 <label className="field-label">
                   Temporary password (min 10 chars)
-                  <input name="password" type="password" minLength={10} required />
+                  <PasswordInput name="password" placeholder="Enter temporary password" minLength={10} required autoComplete="new-password" />
                 </label>
                 {newUserRole === "user" ? (
                   <label className="field-label">
@@ -1246,7 +1271,13 @@ export function AdminPortal({
             <Metric title="Total GST invoiced" value={rupees(adminSummary.total_revenue_paise ?? 0)} detail={`${invoices.length} invoice(s)`} icon="₹" tone="green" />
             <Metric title="Prepaid wallet pool" value={rupees(adminSummary.total_credits_paise ?? 0)} detail="Across all tenants" icon="◉" tone="blue" />
             <Metric title="Ledger entries" value={String(ledger.length)} detail="Append-only immutable log" icon="▤" tone="violet" />
-            <Metric title="Default op price" value="₹200.00" detail="Configurable per company" icon="⚙" tone="amber" />
+            <Metric
+              title="Licensing model"
+              value="Annual Plan"
+              detail="Custom & annual subscriptions"
+              icon="⚙"
+              tone="amber"
+            />
           </div>
 
           <section className="panel">
@@ -1952,7 +1983,7 @@ export function AdminPortal({
             )}
             <label className="field-label">
               Reset password (leave blank to keep current)
-              <input name="password" type="password" minLength={10} />
+              <PasswordInput name="password" placeholder="Leave blank to keep current" minLength={10} autoComplete="new-password" />
             </label>
             <label className="field-label">
               Reason (audited)

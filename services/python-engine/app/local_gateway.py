@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 
 from app.ai.chatbot import answer_finance_question
 from app.ai.privacy_gateway import PrivacyGateway
-from app.db_adapter import IntegrityError as DB_INTEGRITY_ERROR, connect_db
+from app.db_adapter import IntegrityError as DB_INTEGRITY_ERROR, connect_db, is_postgres_configured
 from app.engine.financial_engine import run_deterministic_analysis
 from app.engine.reports import (
     generate_analysis_pdf,
@@ -1083,26 +1083,35 @@ def admin_summary(user: dict = Depends(current_user)) -> dict:
 @router.get("/admin/health")
 def admin_health(user: dict = Depends(current_user)) -> dict:
     require_admin(user)
-    usage = shutil.disk_usage(DB_PATH.parent)
-    db_size_bytes = DB_PATH.stat().st_size if DB_PATH.exists() else 0
-    gemini_configured = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    disk_target = DB_PATH.parent if DB_PATH.parent.exists() else Path(".")
+    usage = shutil.disk_usage(disk_target)
+    pg_mode = is_postgres_configured()
+    db_size_bytes = DB_PATH.stat().st_size if (not pg_mode and DB_PATH.exists()) else 0
+    claude_configured = bool(os.getenv("ANTHROPIC_API_KEY", "").strip())
     razorpay_configured = not RAZORPAY_KEY_SECRET.startswith("rzp_test_secret_demo")
     with _connect() as db:
         active_sessions = db.execute("SELECT COUNT(*) FROM local_sessions WHERE active=1").fetchone()[0]
         needs_review_docs = 0
         for r in db.execute("SELECT id, payload FROM local_statements WHERE deletion_state='active'").fetchall():
-            p = decrypt_json_blob(r["payload"], aad=f"stmt:{r['id']}")
-            if p.get("extraction", {}).get("needs_review_count", 0) > 0:
-                needs_review_docs += 1
+            try:
+                p = decrypt_json_blob(r["payload"], aad=f"stmt:{r['id']}")
+                if p.get("extraction", {}).get("needs_review_count", 0) > 0:
+                    needs_review_docs += 1
+            except ValueError:
+                continue
     return {
         "status": "healthy",
         "environment": os.getenv("APP_ENV", "development"),
         "engine_version": "1.0.0",
-        "database": {"driver": "sqlite-wal", "size_kb": round(db_size_bytes / 1024, 1), "status": "connected"},
+        "database": {
+            "driver": "postgresql (neon)" if pg_mode else "sqlite-wal",
+            "size_kb": round(db_size_bytes / 1024, 1),
+            "status": "connected",
+        },
         "storage": {"free_gb": round(usage.free / (1024**3), 2), "retention_days": ARCHIVE_RETENTION_DAYS},
         "ai_gateway": {
-            "provider": "gemini" if gemini_configured else "constrained_local_gateway",
-            "gemini_configured": gemini_configured,
+            "provider": "anthropic_claude" if claude_configured else "constrained_local_gateway",
+            "claude_configured": claude_configured,
             "privacy_masking": "enforced",
         },
         "payments": {"provider": "razorpay", "mode": "live" if razorpay_configured else "sandbox_demo"},
@@ -1178,7 +1187,10 @@ def admin_reports_usage(user: dict = Depends(current_user)) -> dict:
     }
     ocr_engines: dict[str, int] = defaultdict(int)
     for s in statements:
-        p = decrypt_json_blob(s["payload"], aad=f"stmt:{s['id']}")
+        try:
+            p = decrypt_json_blob(s["payload"], aad=f"stmt:{s['id']}")
+        except ValueError:
+            continue
         engine = p.get("extraction", {}).get("ocr_engine", "unknown")
         ocr_engines[engine] += 1
         cid = s["company_id"]
@@ -1659,7 +1671,10 @@ def admin_list_files(
     for r in rows:
         if company_id and r["company_id"] != company_id:
             continue
-        p = decrypt_json_blob(r["payload"], aad=f"stmt:{r['id']}")
+        try:
+            p = decrypt_json_blob(r["payload"], aad=f"stmt:{r['id']}")
+        except ValueError:
+            continue
         meta = p.get("extraction", {}).get("bank_metadata", {})
         if q and q not in r["filename"].lower() and q not in (meta.get("bank_name") or "").lower() and q not in (r["company_name"] or "").lower():
             continue

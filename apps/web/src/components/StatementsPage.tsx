@@ -2,6 +2,7 @@ import { DragEvent, FormEvent, useEffect, useState } from "react";
 import { downloadWithAuth, fmtDate, rupees } from "../lib/api";
 import { Doc, Folder, ReportMode, Statement } from "../types";
 import { IconDownload, IconExternal, IconSend, IconTrash, IconUpload } from "./Icons";
+import { PasswordInput } from "./PasswordInput";
 
 type ApiFn = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -241,11 +242,10 @@ export function StatementsPage(props: StatementsPageProps) {
             <div className="chat-upload-options">
               <label className="field-label">
                 Password (only if PDF is locked)
-                <input
-                  type="password"
+                <PasswordInput
                   placeholder="Leave blank if no password"
                   value={pdfPassword}
-                  onChange={(e) => setPdfPassword(e.target.value)}
+                  onChange={setPdfPassword}
                 />
               </label>
               <label className="field-label">
