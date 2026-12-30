@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AuditEntry } from "../types";
 import { apiUrl, fmtDate, rupees } from "../lib/api";
 import { IconMoon, IconSun } from "./Icons";
@@ -118,6 +118,64 @@ export function Login({
   const [mode, setMode] = useState<"signin" | "activate" | "enquiry">("signin");
   const [enquirySent, setEnquirySent] = useState("");
   const [enquiryErr, setEnquiryErr] = useState("");
+  const [serverState, setServerState] = useState<"checking" | "waking" | "online" | "offline">("checking");
+  const [serverLatencyMs, setServerLatencyMs] = useState<number | null>(null);
+  const checkAbortRef = useRef<AbortController | null>(null);
+  const wakingTimerRef = useRef<number | null>(null);
+
+  const checkServer = useCallback(async () => {
+    checkAbortRef.current?.abort();
+    if (wakingTimerRef.current) {
+      window.clearTimeout(wakingTimerRef.current);
+      wakingTimerRef.current = null;
+    }
+
+    const controller = new AbortController();
+    checkAbortRef.current = controller;
+    setServerState("checking");
+    setServerLatencyMs(null);
+
+    wakingTimerRef.current = window.setTimeout(() => {
+      setServerState((prev) => (prev === "checking" ? "waking" : prev));
+    }, 3000);
+
+    const timeoutId = window.setTimeout(() => controller.abort(), 50000);
+    const started = performance.now();
+
+    try {
+      const res = await fetch(apiUrl("/health"), {
+        method: "GET",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json().catch(() => ({}));
+      if (data && data.status && data.status !== "ok") throw new Error("Unhealthy");
+      if (!controller.signal.aborted) {
+        setServerLatencyMs(Math.max(1, Math.round(performance.now() - started)));
+        setServerState("online");
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setServerState("offline");
+        setServerLatencyMs(null);
+      }
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (wakingTimerRef.current) {
+        window.clearTimeout(wakingTimerRef.current);
+        wakingTimerRef.current = null;
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkServer();
+    return () => {
+      checkAbortRef.current?.abort();
+      if (wakingTimerRef.current) window.clearTimeout(wakingTimerRef.current);
+    };
+  }, [checkServer]);
 
   async function submitEnquiry(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -172,6 +230,41 @@ export function Login({
               {theme === "light" ? <IconMoon size={18} /> : <IconSun size={18} />}
               <span>{theme === "light" ? "Dark" : "Light"}</span>
             </button>
+          )}
+        </div>
+        <div className="login-status-row">
+          <button
+            type="button"
+            className={`server-status-btn ${serverState}`}
+            onClick={() => void checkServer()}
+            aria-live="polite"
+            title={
+              serverState === "online"
+                ? "Server is online. Click to re-check."
+                : serverState === "offline"
+                  ? "Server could not be reached. Click to retry."
+                  : "Checking server connection…"
+            }
+          >
+            <span className={`server-status-dot ${serverState}`} aria-hidden="true" />
+            <span className="server-status-label">
+              {serverState === "online"
+                ? "Server Online"
+                : serverState === "waking"
+                  ? "Waking server…"
+                  : serverState === "checking"
+                    ? "Checking server…"
+                    : "Server Offline — Retry"}
+            </span>
+            {serverState === "online" && serverLatencyMs !== null && (
+              <span className="server-status-meta">{serverLatencyMs} ms</span>
+            )}
+          </button>
+          {serverState === "waking" && (
+            <small className="server-status-hint">Starting up server (usually 30–50 seconds)…</small>
+          )}
+          {serverState === "offline" && (
+            <small className="server-status-hint error">Could not reach server. Tap the button above to try again.</small>
           )}
         </div>
         <div className="eyebrow">PRIVATE FINANCIAL INTELLIGENCE</div>
