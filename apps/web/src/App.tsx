@@ -1,5 +1,25 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import { AdminPortal } from "./components/AdminPortal";
+import { ConfirmDialog } from "./components/ConfirmDialog";
+import {
+  IconActivity,
+  IconBilling,
+  IconBuilding,
+  IconChat,
+  IconCheck,
+  IconChevronRight,
+  IconFolder,
+  IconHome,
+  IconLock,
+  IconLogOut,
+  IconMoon,
+  IconPlus,
+  IconReport,
+  IconShield,
+  IconSidebar,
+  IconSun,
+  IconUsers,
+} from "./components/Icons";
 import { Badge, Login, Metric, Step } from "./components/Shared";
 import { StatementsPage } from "./components/StatementsPage";
 import { apiUrl, createApiClient, downloadWithAuth, fmtDate, rupees } from "./lib/api";
@@ -59,6 +79,40 @@ function App() {
   const [chat, setChat] = useState<{ role: string; text: string }[]>([]);
   const [pendingBatch, setPendingBatch] = useState<{ ids: string[]; names: string[] } | null>(null);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; filename: string } | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("bankintel_sidebar_collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try {
+      const saved = localStorage.getItem("bankintel_theme");
+      if (saved === "dark" || saved === "light") return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem("bankintel_theme", theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("bankintel_sidebar_collapsed", sidebarCollapsed ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  }, [sidebarCollapsed]);
 
   const chatStorageKey = selected
     ? selected.analysis_id
@@ -332,19 +386,20 @@ function App() {
   }
 
   async function deleteStatement(id: string, filename: string) {
-    if (
-      !window.confirm(
-        `Delete "${filename}" from your workspace?\n\nPer BankIntel's retention policy, deleted statements are hidden from your view and moved to an encrypted Archive Vault for 1 year before automatic permanent erasure.`
-      )
-    )
-      return;
+    setConfirmDelete({ id, filename });
+  }
+
+  async function confirmDeleteStatement() {
+    if (!confirmDelete) return;
+    const { id, filename } = confirmDelete;
     setLoading(true);
     setError("");
     try {
       await api(`/local/statements/${id}`, { method: "DELETE" });
       if (selected?.id === id) setSelected(null);
       await refresh();
-      setMessage(`"${filename}" removed from active view and moved to the 1-year Archive Vault.`);
+      setMessage(`"${filename}" has been removed. Per our privacy policy, deleted files are permanently purged after 7 days.`);
+      setConfirmDelete(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -529,58 +584,90 @@ function App() {
     "Reports & usage": "Reports & usage",
     Activity: "Activity",
   };
-  const navIcons: Record<Page, string> = {
-    Overview: "◉",
-    Statements: "▤",
-    Reports: "▥",
-    "Usage & billing": "₹",
-    Companies: "▦",
-    "Users & licenses": "◈",
-    "Billing & ledger": "₹",
-    "Files & archive": "◫",
-    "Reports & usage": "▥",
-    Activity: "⚑",
+  const navIcons: Record<Page, ReactNode> = {
+    Overview: <IconHome size={20} />,
+    Statements: <IconChat size={20} />,
+    Reports: <IconReport size={20} />,
+    "Usage & billing": <IconBilling size={20} />,
+    Companies: <IconBuilding size={20} />,
+    "Users & licenses": <IconUsers size={20} />,
+    "Billing & ledger": <IconBilling size={20} />,
+    "Files & archive": <IconFolder size={20} />,
+    "Reports & usage": <IconReport size={20} />,
+    Activity: <IconActivity size={20} />,
   };
 
   if (!token || !user) {
-    return <Login onSubmit={login} onActivate={activateLicense} error={error} mfaPrompt={mfaPrompt} loading={loading} />;
+    return (
+      <Login
+        onSubmit={login}
+        onActivate={activateLicense}
+        error={error}
+        mfaPrompt={mfaPrompt}
+        loading={loading}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+      />
+    );
   }
 
   return (
-    <div className={`app-shell ${user.role === "admin" ? "admin-portal" : "customer-portal"}`}>
-      <aside className="sidebar">
-        <a
-          className="brand"
-          href="#home"
-          onClick={(e) => {
-            e.preventDefault();
-            setPage("Overview");
-          }}
-        >
-          <span className="brand-mark">
-            <span />
-            <span />
-            <span />
-            <span />
-          </span>
-          <span className="brand-name">
-            bankintel<span>.</span>
-          </span>
-        </a>
-        <div className="workspace-label">{user.role === "admin" ? "ADMIN CONSOLE" : "CUSTOMER WORKSPACE"}</div>
-        <div className="company-switcher">
-          <div className="company-avatar">{user.role === "admin" ? "A" : "B"}</div>
-          <div className="company-copy">
-            <strong>{user.role === "admin" ? "BankIntel Control" : "Company Portal"}</strong>
-            <small>{isDesktopClient() ? "Windows Desktop" : "Web Workspace"}</small>
-          </div>
-          <span className="chevron">⌄</span>
+    <div
+      className={`app-shell ${user.role === "admin" ? "admin-portal" : "customer-portal"} ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}
+    >
+      <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
+        <div className="sidebar-top-row">
+          <a
+            className="brand"
+            href="#home"
+            title="BankIntel Home"
+            onClick={(e) => {
+              e.preventDefault();
+              setPage("Overview");
+            }}
+          >
+            <span className="brand-mark">
+              <span />
+              <span />
+              <span />
+              <span />
+            </span>
+            {!sidebarCollapsed && (
+              <span className="brand-name">
+                bankintel<span>.</span>
+              </span>
+            )}
+          </a>
+          <button
+            type="button"
+            className="sidebar-toggle-btn"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            <IconSidebar size={20} />
+          </button>
         </div>
+
+        {!sidebarCollapsed && (
+          <>
+            <div className="workspace-label">{user.role === "admin" ? "ADMIN CONSOLE" : "WORKSPACE"}</div>
+            <div className="company-switcher">
+              <div className="company-avatar">{user.role === "admin" ? "A" : "B"}</div>
+              <div className="company-copy">
+                <strong>{user.role === "admin" ? "BankIntel Control" : "Private Workspace"}</strong>
+                <small>{isDesktopClient() ? "Windows Desktop" : "Desktop Edition"}</small>
+              </div>
+            </div>
+          </>
+        )}
 
         <nav className="navigation" aria-label={user.role === "admin" ? "Admin navigation" : "Customer navigation"}>
           {(user.role === "admin" ? adminPages : customerPages).map((item) => (
             <button
               key={item}
+              type="button"
+              title={navLabels[item]}
               className={`nav-item ${page === item ? "active" : ""}`}
               onClick={() => {
                 setPage(item);
@@ -588,19 +675,21 @@ function App() {
               }}
             >
               <span className="nav-icon">{navIcons[item]}</span>
-              {navLabels[item]}
-              {item === "Statements" && <span className="nav-count">{statements.length + combinedReports.length}</span>}
-              {item === "Activity" && (adminSummary.open_alerts ?? 0) > 0 && (
+              {!sidebarCollapsed && <span>{navLabels[item]}</span>}
+              {!sidebarCollapsed && item === "Statements" && (
+                <span className="nav-count">{statements.length + combinedReports.length}</span>
+              )}
+              {!sidebarCollapsed && item === "Activity" && (adminSummary.open_alerts ?? 0) > 0 && (
                 <span className="nav-count alert-count">{adminSummary.open_alerts}</span>
               )}
             </button>
           ))}
         </nav>
 
-        {user.role !== "admin" && (
+        {user.role !== "admin" && !sidebarCollapsed && (
           <div className="sidebar-catalogue">
             <div className="sidebar-cat-head">
-              <span>CHAT HISTORY</span>
+              <span>RECENT CHATS</span>
               <button
                 type="button"
                 className="text-button"
@@ -611,23 +700,26 @@ function App() {
                   setPage("Statements");
                 }}
               >
-                + New chat
+                <IconPlus size={16} /> New
               </button>
             </div>
             <div className="sidebar-cat-list">
               {combinedReports.map((r) => (
                 <button
                   key={r.id}
+                  type="button"
                   className={`sidebar-cat-item ${selected?.analysis_id === r.id ? "active" : ""}`}
                   onClick={() => void openCombinedAnalysis(r.id)}
                   title={r.document_names.join(", ")}
                 >
-                  <span>✓ {r.document_names[0]} (+{r.document_count - 1})</span>
+                  <IconCheck size={15} />
+                  <span>{r.document_names[0]} (+{r.document_count - 1})</span>
                 </button>
               ))}
               {statements.map((s) => (
                 <button
                   key={s.id}
+                  type="button"
                   className={`sidebar-cat-item ${selected?.id === s.id && !selected?.analysis_id ? "active" : ""}`}
                   onClick={() => {
                     setPage("Statements");
@@ -635,54 +727,87 @@ function App() {
                   }}
                   title={s.filename}
                 >
-                  <span>{s.analyzed ? "✓" : "○"} {s.filename}</span>
+                  {s.analyzed ? <IconCheck size={15} /> : <IconReport size={15} />}
+                  <span>{s.filename}</span>
                 </button>
               ))}
               {statements.length === 0 && combinedReports.length === 0 && (
-                <small className="muted" style={{ padding: "6px 8px" }}>No saved chats yet.</small>
+                <small className="muted" style={{ padding: "8px 12px" }}>No saved chats yet.</small>
               )}
             </div>
           </div>
         )}
 
         <div className="sidebar-spacer" />
-        <div className="local-note">
-          <strong>{user.role === "admin" ? "Audited Admin Session" : "7-Day Auto-Delete & Backup"}</strong>
-          <p>
-            {user.role === "admin"
-              ? "Sensitive file access & overrides are logged with mandatory reasons."
-              : "Uploaded files are backed up for recovery and automatically purged every 7 days per policy."}
-          </p>
-        </div>
-        <button className="secondary-button" style={{ marginBottom: 10 }} onClick={() => setShowPasswordModal(true)}>
-          Change password
+        {!sidebarCollapsed && (
+          <div className="local-note">
+            <strong>
+              <IconShield size={16} />
+              {user.role === "admin" ? "Audited Admin Session" : "7-Day Auto-Delete"}
+            </strong>
+            <p>
+              {user.role === "admin"
+                ? "Sensitive file access & overrides are logged with reasons."
+                : "Statements and backups are automatically deleted after 7 days."}
+            </p>
+          </div>
+        )}
+        <button
+          type="button"
+          className="secondary-button"
+          style={{ marginBottom: 10, width: "100%", padding: sidebarCollapsed ? "10px" : undefined }}
+          title="Change password"
+          onClick={() => setShowPasswordModal(true)}
+        >
+          <IconLock size={18} />
+          {!sidebarCollapsed && "Change password"}
         </button>
-        <button className="profile-button" onClick={signOut}>
+        <button
+          type="button"
+          className="profile-button"
+          onClick={signOut}
+          title={`${user.name} — Sign out`}
+          style={{ justifyContent: sidebarCollapsed ? "center" : undefined }}
+        >
           <div className="profile-avatar">
             {user.name
               .split(" ")
               .map((x) => x[0])
               .join("")}
           </div>
-          <div className="profile-copy">
-            <strong>{user.name}</strong>
-            <small>{user.role} · Sign out</small>
-          </div>
-          <span className="chevron">↗</span>
+          {!sidebarCollapsed && (
+            <>
+              <div className="profile-copy" style={{ flex: 1 }}>
+                <strong>{user.name}</strong>
+                <small>{user.role} · Sign out</small>
+              </div>
+              <IconLogOut size={18} />
+            </>
+          )}
         </button>
       </aside>
 
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb">
-            <span>{user.role === "admin" ? "Admin" : "Workspace"}</span>
-            <b>/</b>
-            <strong>{page}</strong>
+            <span>{user.role === "admin" ? "Admin Console" : "BankIntel"}</span>
+            <IconChevronRight size={16} />
+            <strong>{navLabels[page]}</strong>
           </div>
           <div className="top-actions">
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+              title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+            >
+              {theme === "light" ? <IconMoon size={18} /> : <IconSun size={18} />}
+              <span>{theme === "light" ? "Dark" : "Light"}</span>
+            </button>
             <div className="engine-status online">
               <span className="status-dot online" />
-              Engine & Privacy Gateway online
+              Ready &amp; Protected
             </div>
             <span className="role-chip">{user.role}</span>
           </div>
@@ -1004,14 +1129,33 @@ function App() {
                     <div className="panel">
                       <div className="panel-heading">
                         <div>
-                          <h2>{billing?.plan || "Standard"} plan · {billing?.mode || "prepaid"}</h2>
-                          <p>Per-operation rate: {rupees(billing?.operation_price_paise ?? 20000)}</p>
+                          <h2>
+                            {billing?.plan || "Annual"} plan ·{" "}
+                            {billing?.mode === "annual_subscription"
+                              ? "Annual Subscription"
+                              : billing?.mode === "custom_subscription"
+                                ? "Custom Subscription"
+                                : billing?.mode || "Subscription"}
+                          </h2>
+                          <p>
+                            {billing?.mode === "prepaid"
+                              ? `Per-operation rate: ${rupees(billing?.operation_price_paise ?? 0)}`
+                              : "Unlimited statement analyses during active license period · 7-day auto-deletion"}
+                          </p>
                         </div>
-                        <Badge label="Active" />
+                        <Badge label={user.read_only ? "Expired" : "Active"} />
                       </div>
-                      <div className="billing-number">{rupees(billing?.credit_balance_paise ?? 0)}</div>
+                      <div className="billing-number">
+                        {billing?.mode === "prepaid"
+                          ? rupees(billing?.credit_balance_paise ?? 0)
+                          : billing?.operations_remaining === 999
+                            ? "Unlimited"
+                            : `${billing?.operations_remaining ?? 0} left`}
+                      </div>
                       <p className="muted">
-                        Prepaid credit balance · <strong>{billing?.operations_remaining ?? 0}</strong> operations remaining
+                        {billing?.license_expires_at
+                          ? `Valid until ${fmtDate(billing.license_expires_at)}`
+                          : "Contact your administrator for renewal or plan changes."}
                       </p>
                       <form className="chat-form" onSubmit={handleTopup} style={{ marginTop: 18 }}>
                         <input name="amount_inr" type="number" min="200" step="100" defaultValue="2000" required />
@@ -1103,6 +1247,22 @@ function App() {
           </footer>
         </div>
       </main>
+
+      <ConfirmDialog
+        open={Boolean(confirmDelete)}
+        title="Delete Bank Statement?"
+        message={
+          confirmDelete
+            ? `Remove "${confirmDelete.filename}" from your workspace? Per our privacy policy, deleted statements and backups are permanently erased after 7 days.`
+            : ""
+        }
+        confirmLabel="Delete Statement"
+        cancelLabel="Keep Statement"
+        destructive
+        loading={loading}
+        onCancel={() => setConfirmDelete(null)}
+        onConfirm={() => void confirmDeleteStatement()}
+      />
 
       {showPasswordModal && (
         <div className="modal-backdrop" onClick={() => setShowPasswordModal(false)}>

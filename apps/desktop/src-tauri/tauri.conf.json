@@ -12,16 +12,18 @@
   "app": {
     "windows": [
       {
-        "title": "BankIntel — Enterprise Bank Statement Intelligence",
-        "width": 1360,
-        "height": 860,
-        "minWidth": 1024,
-        "minHeight": 700,
-        "resizable": true
+        "title": "BankIntel",
+        "width": 1400,
+        "height": 880,
+        "minWidth": 1080,
+        "minHeight": 720,
+        "center": true,
+        "resizable": true,
+        "backgroundColor": "#F5F5F7"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' https://api.bankintel.in http://127.0.0.1:8001 http://127.0.0.1:8000; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com"
+      "csp": "default-src 'self'; connect-src 'self' https://*.onrender.com https://api.bankintel.in http://127.0.0.1:8001 http://127.0.0.1:8000; frame-src 'self' blob: data:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com"
     }
   },
   "bundle": {

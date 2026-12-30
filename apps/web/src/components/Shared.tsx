@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { AuditEntry } from "../types";
 import { apiUrl, fmtDate, rupees } from "../lib/api";
+import { IconMoon, IconSun } from "./Icons";
 
 export function Badge({ label, tone }: { label: string; tone?: "green" | "amber" | "red" | "blue" | "slate" }) {
   const autoTone =
@@ -102,12 +103,16 @@ export function Login({
   error,
   mfaPrompt,
   loading,
+  theme = "light",
+  onToggleTheme,
 }: {
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
   onActivate: (e: FormEvent<HTMLFormElement>) => void;
   error: string;
   mfaPrompt: boolean;
   loading: boolean;
+  theme?: "light" | "dark";
+  onToggleTheme?: () => void;
 }) {
   const [mode, setMode] = useState<"signin" | "activate" | "enquiry">("signin");
   const [enquirySent, setEnquirySent] = useState("");
@@ -144,18 +149,31 @@ export function Login({
   return (
     <main className="login-screen">
       <div className="login-card">
-        <a className="brand login-brand">
-          <span className="brand-mark">
-            <span />
-            <span />
-            <span />
-            <span />
-          </span>
-          <span className="brand-name">
-            bankintel<span>.</span>
-          </span>
-        </a>
-        <div className="eyebrow">BANKINTEL FINANCIAL INTELLIGENCE</div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+          <a className="brand login-brand">
+            <span className="brand-mark">
+              <span />
+              <span />
+              <span />
+              <span />
+            </span>
+            <span className="brand-name">
+              bankintel<span>.</span>
+            </span>
+          </a>
+          {onToggleTheme && (
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              onClick={onToggleTheme}
+              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+            >
+              {theme === "light" ? <IconMoon size={18} /> : <IconSun size={18} />}
+              <span>{theme === "light" ? "Dark" : "Light"}</span>
+            </button>
+          )}
+        </div>
+        <div className="eyebrow">PRIVATE FINANCIAL INTELLIGENCE</div>
         <div className="auth-tabs auth-tabs-3">
           <button type="button" className={mode === "signin" ? "active" : ""} onClick={() => setMode("signin")}>
             Sign in
@@ -177,28 +195,22 @@ export function Login({
             <h1>Sign in to BankIntel</h1>
             <p className="page-subtitle">Single active session enforced across Web and Desktop portals.</p>
             <label className="field-label">
-              Email
-              <input name="email" type="email" defaultValue="admin@bankintel.local" required autoComplete="username" />
+              Email address
+              <input name="email" type="email" placeholder="you@company.com" required autoComplete="username" />
             </label>
             <label className="field-label">
               Password
-              <input name="password" type="password" defaultValue="AdminDemo123!" required autoComplete="current-password" />
+              <input name="password" type="password" placeholder="Enter your password" required autoComplete="current-password" />
             </label>
             {mfaPrompt && (
               <label className="field-label">
-                Authenticator MFA Code (6 digits)
+                6-digit Authenticator Code
                 <input name="mfa_code" type="text" inputMode="numeric" pattern="[0-9]{6}" placeholder="123456" required autoFocus />
               </label>
             )}
             <button className="primary-button login-submit" disabled={loading}>
-              {loading ? "Signing in…" : mfaPrompt ? "Verify MFA & Sign in" : "Sign in"}
+              {loading ? "Signing in…" : mfaPrompt ? "Verify Code & Sign In" : "Sign In"}
             </button>
-            <div className="credential-hint">
-              <strong>Demo accounts (dev mode)</strong>
-              <span>Primary Admin: admin@bankintel.local / AdminDemo123!</span>
-              <span>Second Approver (2-person rule): auditor@bankintel.local / AuditorDemo123!</span>
-              <span>Customer User: user@bankintel.local / UserDemo123!</span>
-            </div>
           </form>
         ) : mode === "activate" ? (
           <form onSubmit={onActivate}>

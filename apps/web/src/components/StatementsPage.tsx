@@ -1,6 +1,7 @@
 import { DragEvent, FormEvent, useEffect, useState } from "react";
 import { downloadWithAuth, fmtDate, rupees } from "../lib/api";
 import { Doc, Folder, ReportMode, Statement } from "../types";
+import { IconDownload, IconExternal, IconSend, IconTrash, IconUpload } from "./Icons";
 
 type ApiFn = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -217,10 +218,13 @@ export function StatementsPage(props: StatementsPageProps) {
               onDragLeave={() => setDragActive(false)}
               onDrop={handleDrop}
             >
+              <div className="metric-icon" style={{ marginBottom: 4 }}>
+                <IconUpload size={22} />
+              </div>
               <strong>
                 {pickedFiles.length
                   ? `${pickedFiles.length} file(s) ready: ${pickedFiles.map((f) => f.name).join(", ")}`
-                  : "Click below or drag 1 to 5 bank statement files here"}
+                  : "Drag & drop 1 to 5 bank statements here"}
               </strong>
               <small>Supports PDF (including scanned PDFs), CSV, TXT, PNG, and JPG · Max 25 MB per file</small>
               <input
@@ -375,8 +379,9 @@ export function StatementsPage(props: StatementsPageProps) {
                 className="secondary-button danger-btn"
                 disabled={loading}
                 onClick={() => void onDeleteStatement(selected!.id, selected!.filename)}
+                title="Delete statement"
               >
-                Delete
+                <IconTrash size={17} /> Delete
               </button>
             )}
           </div>
@@ -453,7 +458,7 @@ export function StatementsPage(props: StatementsPageProps) {
               disabled={loading}
             />
             <button className="primary-button chat-send-btn" disabled={loading || !chatQuestion.trim()}>
-              {loading ? "Please wait…" : "Send"}
+              <IconSend size={17} /> {loading ? "Working…" : "Send"}
             </button>
           </form>
         </section>
@@ -477,7 +482,7 @@ export function StatementsPage(props: StatementsPageProps) {
                   onClick={() => window.open(pdfPreviewUrl, "_blank", "noopener,noreferrer")}
                   title="Open full report in new tab"
                 >
-                  Open ↗
+                  <IconExternal size={16} /> Open
                 </button>
               )}
               <button
@@ -491,7 +496,7 @@ export function StatementsPage(props: StatementsPageProps) {
                   )
                 }
               >
-                Download PDF
+                <IconDownload size={16} /> Download PDF
               </button>
               <button
                 type="button"
