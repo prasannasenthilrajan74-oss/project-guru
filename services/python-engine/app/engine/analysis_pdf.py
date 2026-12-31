@@ -128,6 +128,18 @@ def _fmt_multi_dates(dates_list: list[str]) -> str:
     return f"{seen[0]}, {seen[1]} +{len(seen) - 2} more"
 
 
+def _mask_account_number(raw_or_masked: str | None) -> str:
+    """Always mask account numbers so only the last 4 characters are shown in the PDF."""
+    if not raw_or_masked:
+        return "Masked / not detected"
+    s = str(raw_or_masked).strip()
+    digits = re.sub(r"[^A-Za-z0-9]", "", s)
+    if len(digits) <= 4:
+        return s
+    tail = digits[-4:]
+    return f"XXXX-XXXX-{tail}"
+
+
 def _header_footer(company: str, font_reg: str, font_bold: str, report_date_str: str):
     width, height = A4
 
@@ -141,7 +153,7 @@ def _header_footer(company: str, font_reg: str, font_bold: str, report_date_str:
         canvas.drawString(doc.leftMargin, height - 29, "BANKINTEL  /  FINANCIAL ANALYSIS")
         canvas.setFont(font_reg, 7)
         canvas.setFillColor(MUTED)
-        canvas.drawRightString(width - doc.rightMargin, height - 29, f"REPORT DATE: {report_date_str}  |  CONFIDENTIAL  |  RULES v2.1")
+        canvas.drawRightString(width - doc.rightMargin, height - 29, f"REPORT DATE: {report_date_str}  |  CONFIDENTIAL  |  RULES v2.2")
         canvas.line(doc.leftMargin, 34, width - doc.rightMargin, 34)
         canvas.drawString(doc.leftMargin, 23, "Prepared from uploaded statement  |  Informational use only")
         canvas.drawRightString(width - doc.rightMargin, 23, f"{escape(company)}  |  {doc.page}")
@@ -269,11 +281,13 @@ def generate_analysis_pdf(
     }
     P = lambda text, name="table": Paragraph(text, style[name])
 
+    display_name = (bank_metadata.account_holder if bank_metadata and bank_metadata.account_holder else company_name) or company_name
     metrics = calculate_report_metrics(
         transactions,
         analysis,
         statement_period=bank_metadata.statement_period if bank_metadata else None,
         account_type=bank_metadata.account_type if bank_metadata else None,
+        account_holder=display_name,
     )
     strict_txns: list[ExtractedTransaction] = metrics["strict_transactions"]
     subsequent_txns: list[ExtractedTransaction] = metrics["subsequent_transactions"]
@@ -290,7 +304,9 @@ def generate_analysis_pdf(
         f"{min(dates):%d %b %Y} to {max(dates):%d %b %Y}" if dates else "Not detected"
     )
     files = ", ".join(escape(name) for name in document_names) or "Uploaded bank statement"
-    display_name = (bank_metadata.account_holder if bank_metadata and bank_metadata.account_holder else company_name) or company_name
+    masked_acct = _mask_account_number(
+        (bank_metadata.account_number_masked or bank_metadata.account_number_raw) if bank_metadata else None
+    )
 
     # Header & Account Metadata Grid (compact spacing matching better rep.pdf)
     report_date_str = date.today().strftime("%d %b %Y")
@@ -303,7 +319,7 @@ def generate_analysis_pdf(
     metadata = [
         ("BANK", bank_metadata.bank_name if bank_metadata and bank_metadata.bank_name else "Not detected"),
         ("STATEMENT PERIOD", f"{period} ({metrics['day_count']} cal. days)"),
-        ("ACCOUNT", bank_metadata.account_number_masked if bank_metadata and bank_metadata.account_number_masked else "Masked / not detected"),
+        ("ACCOUNT", masked_acct),
         ("ACCOUNT TYPE", bank_metadata.account_type if bank_metadata and bank_metadata.account_type else "Not detected"),
         ("BRANCH", bank_metadata.branch_name if bank_metadata and bank_metadata.branch_name else "Not detected"),
         ("IFSC", bank_metadata.ifsc_code if bank_metadata and bank_metadata.ifsc_code else "Not detected"),
@@ -368,15 +384,15 @@ def generate_analysis_pdf(
     close_dt_lbl = metrics["period_end"].strftime("%d %b %Y").upper() if metrics.get("period_end") else (_date_label(strict_txns[-1].txn_date).upper() if strict_txns else "END")
     story.append(P("Section 1  |  Executive dashboard summary (Strict period vs Subsequent activity)", "section"))
     cards = [
-        ("A. STRICT CREDITS (INR)", _inr_whole(strict_analysis.total_credits_paise, True)),
-        ("A. STRICT DEBITS (INR)", _inr_whole(strict_analysis.total_debits_paise, True)),
-        ("A. STRICT NET CASH FLOW (INR)", _inr_whole(strict_analysis.net_cash_flow_paise, True)),
-        (f"OPENING BALANCE ({open_dt_lbl})", _inr_whole(strict_analysis.opening_balance_paise, True) if analysis.balance_reconciliation_available else "Not combined"),
-        (f"A. CLOSING BALANCE ({close_dt_lbl})", _inr_whole(strict_analysis.closing_balance_paise, True) if analysis.balance_reconciliation_available else "Not combined"),
-        ("FIXED EMIs + FACILITY DEBITS", _inr_whole(metrics['fixed_emi_paise'] + metrics['facility_debit_paise'], True)),
-        (f"CALENDAR AVG EOD ({metrics['day_count']} DAYS)", _inr_whole(metrics["average_daily_balance_paise"], True)),
-        ("LOWEST / PEAK BALANCE (INTRADAY)", f"{_inr_whole(metrics['lowest_balance_paise'], True)} / {_inr_whole(metrics['peak_balance_paise'], True)}"),
-        ("NEFT RETURNS / OWN BOUNCES", f"{metrics['neft_return_count']} NEFT (excluded) / {metrics['own_bounce_count']} Own"),
+        ("GROSS TURNOVER / CREDITS", _inr_whole(strict_analysis.total_credits_paise, True)),
+        ("ADJUSTED TRADE TURNOVER", _inr_whole(metrics["adjusted_trade_credits_paise"], True)),
+        ("TOTAL DEBITS (STRICT)", _inr_whole(strict_analysis.total_debits_paise, True)),
+        ("NET CASH FLOW (STRICT)", _inr_whole(strict_analysis.net_cash_flow_paise, True)),
+        (f"AVG EOD BAL ({metrics['day_count']} DAYS)", _inr_whole(metrics["average_daily_balance_paise"], True)),
+        ("MONTHLY LOAN / EMI BURDEN", f"{_inr_whole(metrics['monthly_avg_emi_paise'], True)} / mo"),
+        (f"OPENING ({open_dt_lbl})", _inr_whole(strict_analysis.opening_balance_paise, True) if analysis.balance_reconciliation_available else "Not combined"),
+        (f"CLOSING ({close_dt_lbl})", _inr_whole(strict_analysis.closing_balance_paise, True) if analysis.balance_reconciliation_available else "Not combined"),
+        ("RETURNS (CHQ / MANDATE)", f"{metrics['own_bounce_count']} Own / {metrics['neft_return_count']} NEFT ret."),
     ]
     card_w = (doc.width - 12) / 3
     card_rows = []
@@ -397,6 +413,19 @@ def generate_analysis_pdf(
     cards_tbl = Table(card_rows, colWidths=[card_w] * 3, hAlign="LEFT")
     cards_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5)]))
     story.append(cards_tbl)
+
+    if metrics.get("top_concerns"):
+        concern_lines = "<br/>".join(f"{idx + 1}. {escape(msg)}" for idx, msg in enumerate(metrics["top_concerns"][:5]))
+        concerns_tbl = Table([[
+            P(f"<font color='#173B63' size='6.4'><b>TOP {len(metrics['top_concerns'][:5])} KEY CREDIT OBSERVATIONS &amp; CONCERNS</b></font><br/>{concern_lines}", "table_small"),
+        ]], colWidths=[doc.width], hAlign="LEFT")
+        concerns_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FBF7F0")),
+            ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#E2C799")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.extend([Spacer(1, 3), concerns_tbl])
 
     if subsequent_txns:
         sub_rows = [
@@ -463,15 +492,24 @@ def generate_analysis_pdf(
         ])
     cash_tbl = Table(cash_rows, colWidths=[72, 110, 82, 125, doc.width - 389], repeatRows=1, hAlign="LEFT")
     cash_tbl.setStyle(_table_style())
-    jun_fact = None
+    one_off_note = None
+    biggest_one_off: tuple[str, int, str, str, int] | None = None
     for m_obj in strict_analysis.monthly_cash_flow:
-        if m_obj.month == "2026-06":
-            sam_35 = sum(t.credit_paise for t in txns_by_month.get("2026-06", []) if "SAMRDDHI" in (t.description_raw or "").upper() and t.credit_paise >= 3_000_000_00)
-            if sam_35:
-                jun_fact = f"June 2026 fact note: Net flow ({_inr_whole(m_obj.net_paise, True)}) includes a single {_inr_whole(sam_35, True)} credit on 24 Jun 2026 (SAMRDDHI ADVISORS); excluding this one-off credit, June 2026 net flow is {_inr_whole(m_obj.net_paise - sam_35, True)}."
+        if m_obj.credits_paise < 100_000_000:
+            continue
+        for t in txns_by_month.get(m_obj.month, []):
+            if t.credit_paise >= 100_000_000 and t.credit_paise >= m_obj.credits_paise * 0.25:
+                if biggest_one_off is None or t.credit_paise > biggest_one_off[1]:
+                    biggest_one_off = (m_obj.month, t.credit_paise, t.txn_date or "", _counterparty(t.description_raw or ""), m_obj.net_paise)
+    if biggest_one_off:
+        bo_m, bo_amt, bo_dt, bo_party, bo_net = biggest_one_off
+        one_off_note = (
+            f"One-off credit note ({_month_label(bo_m)}): Net flow ({_inr_whole(bo_net, True)}) includes a single {_inr_whole(bo_amt, True)} credit "
+            f"on {_date_label(bo_dt)} ({escape(bo_party)}); excluding this credit, {_month_label(bo_m)} net flow is {_inr_whole(bo_net - bo_amt, True)}."
+        )
     sec3_items = [sec3_heading, cash_tbl]
-    if jun_fact:
-        sec3_items.append(P(jun_fact, "small"))
+    if one_off_note:
+        sec3_items.append(P(one_off_note, "small"))
     story.append(KeepTogether(sec3_items))
     if strict_analysis.monthly_cash_flow:
         story.append(KeepTogether([
@@ -512,7 +550,7 @@ def generate_analysis_pdf(
         if txn.debit_paise:
             stats[2] += 1; stats[3] += txn.debit_paise
 
-    story.append(CondPageBreak(120))
+    story.append(CondPageBreak(85))
     story.append(P("Section 4  |  Total credits and debits summary (Channel, Purpose & Source of funds)", "section"))
     ch_rows = [[P(t, "thead") for t in ("Channel", "In count", "In value (INR)", "Out count", "Out value (INR)")]]
     for name, values in sorted(channel_stats.items(), key=lambda x: x[1][1] + x[1][3], reverse=True):
@@ -545,7 +583,7 @@ def generate_analysis_pdf(
     p_tbl.setStyle(_table_style())
     story.append(KeepTogether([
         p_tbl,
-        P("Purpose totals tie cleanly to Section 1 strict debits & credits (diff 0). Excludes Rs 1.00 NACH verification token into 'Other Loan-Tagged Flows' & Rs 950 return fees into 'Bank Charges' so Fixed EMIs reconcile 50=50 across Sections 4, 5, 7 & 15.", "small"),
+        P("Purpose totals tie cleanly to Section 1 strict debits &amp; credits (diff 0). Return fees and verification tokens are separated from Fixed EMIs so Sections 4, 5, 7 &amp; 15 reconcile identically.", "small"),
         Spacer(1, 5),
     ]))
 
@@ -555,12 +593,16 @@ def generate_analysis_pdf(
         sof_rows.append([P(escape(sname)), P(str(svals[0])), P(_inr_whole(svals[1])), P(f"{svals[1] / max(1, strict_analysis.total_credits_paise):.1%}")])
     sof_tbl = Table(sof_rows, colWidths=[doc.width - 240, 60, 100, 80], repeatRows=1, hAlign="LEFT")
     sof_tbl.setStyle(_table_style())
-    nbfc_bridge_note = (
-        "NBFC bridge: INR 62,18,944 verified lender credits (Aditya Birla Capital INR 29,24,979 + Godrej Finance INR 18,33,405 + Poonawalla Fincorp INR 14,60,560); "
-        "Prompt Elevators INR 14,50,000 shown separately as party transfers tagged 'Loan' (prior Report 2 INR 62.19L vs Report 3 INR 47.44L omitted Aditya Birla Capital while including Prompt). "
-        if "NBFC / Lender Disbursements & Refunds" in metrics["source_of_funds"]
-        else ""
-    )
+    # Build dynamic lender-credit summary strictly from THIS statement's actual rows (never hardcoded cross-company text!)
+    nbfc_credit_by_lender: dict[str, int] = defaultdict(int)
+    for t in strict_txns:
+        if t.credit_paise > 0 and classify_counterparty_type(_counterparty(t.description_raw or ""), display_name) == "Lender / NBFC":
+            nbfc_credit_by_lender[_counterparty(t.description_raw or "")] += t.credit_paise
+    if nbfc_credit_by_lender:
+        parts = " + ".join(f"{escape(k)} {_inr_whole(v, True)}" for k, v in sorted(nbfc_credit_by_lender.items(), key=lambda kv: kv[1], reverse=True)[:6])
+        nbfc_bridge_note = f"Identified lender/NBFC credits in this statement: {parts} (total {_inr_whole(sum(nbfc_credit_by_lender.values()), True)}). "
+    else:
+        nbfc_bridge_note = ""
     story.append(KeepTogether([sof_tbl, P(nbfc_bridge_note + "Ties to Section 1 credits: diff 0.", "small"), Spacer(1, 5)]))
 
     # Item 3: Unattributed Outflow Breakdown Table tying to Page 1 Unattributed Debit Share (e.g. 11.9%)
@@ -593,7 +635,7 @@ def generate_analysis_pdf(
         tier_lbl, tier_note = classify_loan_tier(rows[0])
         disp_name = f"{name} (unverified)" if "Unverified" in tier_lbl else name
         ldata.append([P(escape(disp_name), "table_small"), P(escape(tier_lbl), "table_small"), P(str(len(rows)), "table_small"), P(_inr_whole(sum(t.debit_paise for t in rows)), "table_small"), P(escape(tier_note), "table_small")])
-    ldata.append([P("<b>Subtotal — Fixed NACH / EMIs</b>", "table_small"), P("Fixed EMI", "table_small"), P(str(fixed_row_cnt), "table_small"), P(f"<b>{_inr_whole(metrics['fixed_emi_paise'])}</b>", "table_small"), P("Reconciles identically across Sec 4, 5, 7 & 15 (excl. Rs 1 token & Rs 950 return fee)", "table_small")])
+    ldata.append([P("<b>Subtotal — Fixed NACH / EMIs</b>", "table_small"), P("Fixed EMI", "table_small"), P(str(fixed_row_cnt), "table_small"), P(f"<b>{_inr_whole(metrics['fixed_emi_paise'])}</b>", "table_small"), P("Reconciles identically across Sec 4, 5, 7 & 15 (excl. tokens & return fees)", "table_small")])
     if metrics["facility_debit_paise"] > 0:
         ldata.append([P("<b>Subtotal — Facility-Account Debits (lender not shown)</b>", "table_small"), P("Facility Debit", "table_small"), P(str(facility_row_cnt), "table_small"), P(f"<b>{_inr_whole(metrics['facility_debit_paise'])}</b>", "table_small"), P("Irregular sweeps counted in total repayments", "table_small")])
     ldata.append([P("<b>Unified Repayment Outflow (Fixed + Facility)</b>", "table_small"), P("Combined", "table_small"), P(str(fixed_row_cnt + facility_row_cnt), "table_small"), P(f"<b>{_inr_whole(metrics['fixed_emi_paise'] + metrics['facility_debit_paise'])}</b>", "table_small"), P("Same classification across Sections 1, 4, 5, 7 & 15", "table_small")])
@@ -625,13 +667,13 @@ def generate_analysis_pdf(
     # =========================================================================
     # SECTION 7: Loan Repayment Tracker (Full Section 5 names wrapped; single due-date line)
     # =========================================================================
-    story.append(CondPageBreak(130))
+    story.append(CondPageBreak(90))
     story.append(P("Section 7  |  Loan repayment tracker (Full calendar grid)", "section"))
     if loan_candidates:
         all_months = sorted({t.txn_date[:7] for t in strict_txns if t.txn_date})
         tracker_groups = {
             k: v for k, v in grouped_loans.items()
-            if classify_loan_tier(v[0])[0] != "OD Interest Capitalized"
+            if classify_loan_tier(v[0])[0] not in ("OD Interest Capitalized", "Excluded / Non-Loan")
         }
         sorted_loans = sorted(tracker_groups.items(), key=lambda kv: sum(r.debit_paise for r in kv[1]), reverse=True)
         for half_idx in range(0, len(all_months), 6):
@@ -643,9 +685,11 @@ def generate_analysis_pdf(
             extra_cmds = []
             for r_i, (cname, lrows) in enumerate(sorted_loans, 1):
                 first_obs_ym = min((r.txn_date[:7] for r in lrows if r.txn_date), default="9999-99")
-                disp = f"{cname} (unverified)" if any(u in cname.upper() for u in ("ADITYA", "GODREJ", "POONAWALLA", "TIIC")) else cname
-                if "ICICI" in cname.upper():
-                    disp += " [Due 10th]"
+                tier_lbl, _ = classify_loan_tier(lrows[0])
+                disp = f"{cname} (unverified)" if "Unverified" in tier_lbl else cname
+                due_hint = loan_due_day_hint(cname)
+                if due_hint != "Not shown":
+                    disp += f" [Due {due_hint.split()[0]}]"
                 by_m: dict[str, list[str]] = defaultdict(list)
                 for r in lrows:
                     if r.txn_date:
@@ -669,9 +713,14 @@ def generate_analysis_pdf(
             loan_tbl = Table(tracker, colWidths=c_widths, repeatRows=1, hAlign="LEFT")
             loan_tbl.setStyle(_table_style(extra_cmds=extra_cmds))
             story.extend([loan_tbl, Spacer(1, 4)])
+        has_icici_due = any("ICICI" in k.upper() for k in tracker_groups)
+        due_note = (
+            "Due dates: Only ICICI NACH shows a 10th due day (from return record); due dates for remaining facilities are not stated on the bank statement — provide loan schedules to populate."
+            if has_icici_due
+            else "Due dates: Not stated on the bank statement — provide loan sanction letters & repayment schedules to populate."
+        )
         story.append(P(
-            f"{tick} = Payment seen in month; {dash} = No payment seen (shaded cells precede first observed payment and do not imply missed installments). "
-            f"Due dates: Only ICICI NACH shows a 10th due day (from Sep 2025 return); due dates for remaining facilities are not stated on the bank statement — provide loan schedules to populate.",
+            f"{tick} = Payment seen in month; {dash} = No payment seen (shaded cells precede first observed payment and do not imply missed installments). {due_note}",
             "small",
         ))
 
@@ -690,16 +739,13 @@ def generate_analysis_pdf(
             m_b = re.search(r"BY CLG:[^-]+-\s*([A-Z .()]+?)(?:,|1760)", u_desc)
             bname = m_b.group(1).strip()[:28] if m_b else "CLEARING BANK"
         by_bank_in[bname] += 1
-    casa_self = [t for t in chq_out if "CASA. CHEQUE WITHDRAWAL" in (t.description_raw or "").upper() and "AMBROSE" not in (t.description_raw or "").upper()]
-    casa_named = [t for t in chq_out if "CASA. CHEQUE WITHDRAWAL" in (t.description_raw or "").upper() and "AMBROSE" in (t.description_raw or "").upper()]
+    casa_self = [t for t in chq_out if "CASA. CHEQUE WITHDRAWAL" in (t.description_raw or "").upper()]
     micr_out = [t for t in chq_out if "CHQ PAID-MICR" in (t.description_raw or "").upper()]
     to_clg_out = [t for t in chq_out if "TO CLG" in (t.description_raw or "").upper()]
     if casa_self or micr_out:
         parts_out = []
         if casa_self:
-            parts_out.append(f"{len(casa_self)} CASA self-withdrawals ({_inr_whole(sum(t.debit_paise for t in casa_self), True)})")
-        if casa_named:
-            parts_out.append(f"{len(casa_named)} CASA withdrawal naming AMBROSE ({_inr_whole(sum(t.debit_paise for t in casa_named), True)}, 09 Apr 2026)")
+            parts_out.append(f"{len(casa_self)} CASA cheque withdrawal(s) ({_inr_whole(sum(t.debit_paise for t in casa_self), True)})")
         if micr_out:
             parts_out.append(f"{len(micr_out)} MICR inward clearing payments ({_inr_whole(sum(t.debit_paise for t in micr_out), True)})")
         chq_out_detail = "; ".join(parts_out)
@@ -740,16 +786,15 @@ def generate_analysis_pdf(
         neft_tbl.setStyle(_table_style())
         story.extend([neft_tbl, Spacer(1, 3)])
     other_rev_sum = ", ".join(f"{ev['type']} ({_inr_whole(ev['credit_p'] or ev['debit_p'], True)})" for ev in other_rev[:4])
-    prashanth_note = " Two Prashanth R RTGS credits totalling INR 5,00,000 ('Refund CASH HIGH') remain classified under Transfers & UPI." if metrics["returns_reconciliation"]["reclassified_rtgs_credit_paise"] else ""
     story.append(P(
-        f"Other reversals & adjustments reconciled in Section 4: {len(other_rev)} row(s)" + (f" ({escape(other_rev_sum)})" if other_rev_sum else " evidenced") + "." + prashanth_note,
+        f"Other reversals & adjustments reconciled in Section 4: {len(other_rev)} row(s)" + (f" ({escape(other_rev_sum)})" if other_rev_sum else " evidenced") + ".",
         "small",
     ))
 
     # =========================================================================
     # SECTION 9: Counterparty Analysis (Item 6: Trade-only Top 15 + Type + Masked IMPS / Non-Trade table)
     # =========================================================================
-    story.append(CondPageBreak(120))
+    story.append(CondPageBreak(85))
     story.append(P("Section 9  |  Counterparty analysis (Trade-only Top 15 rankings & Non-Trade / Masked IMPS)", "section"))
     for heading, source_list, variant_map, tot_p in (
         ("Top 15 trade credit counterparties (Excludes Cash, Own-Account & Lenders)", metrics["top_trade_credit_sources"][:15], metrics["credit_variants"], strict_analysis.total_credits_paise),
@@ -758,7 +803,7 @@ def generate_analysis_pdf(
         ctbl_rows = [[P(t, "thead_small") for t in ("Counterparty (merged trade name)", "Type", "Var.", "Txns", "Total (INR)", "% Share")]]
         for cname, vals in source_list:
             vcount = len(variant_map.get(cname, set()))
-            ctype = classify_counterparty_type(cname)
+            ctype = classify_counterparty_type(cname, display_name)
             ctbl_rows.append([P(escape(cname), "table_small"), P(ctype, "table_small"), P(str(vcount), "table_small"), P(str(vals[0]), "table_small"), P(_inr_whole(vals[1]), "table_small"), P(f"{vals[1] / max(1, tot_p):.1%}", "table_small")])
         ctbl = Table(ctbl_rows, colWidths=[doc.width - 252, 46, 30, 36, 80, 60], repeatRows=1, hAlign="LEFT")
         ctbl.setStyle(_table_style())
@@ -766,13 +811,13 @@ def generate_analysis_pdf(
 
     # Separate Masked IMPS Outflows & Non-Trade Groups table
     non_trade_summary = [
-        ("Credit: " + cname, classify_counterparty_type(cname), vals[0], vals[1], strict_analysis.total_credits_paise)
+        ("Credit: " + cname, classify_counterparty_type(cname, display_name), vals[0], vals[1], strict_analysis.total_credits_paise)
         for cname, vals in metrics["top_credit_sources"]
-        if classify_counterparty_type(cname) != "Trade" and vals[1] >= 500_000_00
+        if classify_counterparty_type(cname, display_name) != "Trade" and vals[1] >= 500_000_00
     ] + [
-        ("Debit: " + cname, classify_counterparty_type(cname), vals[0], vals[1], strict_analysis.total_debits_paise)
+        ("Debit: " + cname, classify_counterparty_type(cname, display_name), vals[0], vals[1], strict_analysis.total_debits_paise)
         for cname, vals in metrics["top_debit_payees"]
-        if classify_counterparty_type(cname) != "Trade" and (classify_counterparty_type(cname) == "Masked IMPS" or vals[1] >= 500_000_00)
+        if classify_counterparty_type(cname, display_name) != "Trade" and (classify_counterparty_type(cname, display_name) == "Masked IMPS" or vals[1] >= 500_000_00)
     ]
     if metrics["masked_imps_outflows"] or non_trade_summary:
         if metrics["masked_imps_outflows"]:
@@ -835,6 +880,26 @@ def generate_analysis_pdf(
         sd_tbl.setStyle(_table_style())
         story.append(KeepTogether([P(f"Same-day two-way counterparty flows ({metrics['same_day_two_way_count']} pairs)", "body"), sd_tbl, Spacer(1, 4)]))
 
+    # Round-amount high-concentration receipt flags (generic pattern detector, e.g. Pixstone-style)
+    if metrics.get("round_concentration_flags"):
+        rf_rows = [[P(t, "thead_small") for t in ("Trade Counterparty (Round-Amount Flag)", "Txns", "Total Receipts (INR)", "Round Txns", "Round Share", "Action")]]
+        for rf in metrics["round_concentration_flags"][:10]:
+            rf_rows.append([
+                P(escape(rf["name"]), "table_small"),
+                P(str(rf["txns"]), "table_small"),
+                P(_inr_whole(rf["total_paise"]), "table_small"),
+                P(f"{rf['round_txns']} ({_inr_whole(rf['round_paise'], True)})", "table_small"),
+                P(f"{rf['round_share']:.0%}", "table_small"),
+                P("Obtain invoices", "table_small"),
+            ])
+        rf_tbl = Table(rf_rows, colWidths=[148, 30, 82, 108, 52, doc.width - 420], repeatRows=1, hAlign="LEFT")
+        rf_tbl.setStyle(_table_style())
+        story.append(KeepTogether([
+            P("Round-amount receipt concentration flags (>= INR 15L total & >= 50% round or >= 3 round credits >= INR 1L)", "body"),
+            rf_tbl,
+            Spacer(1, 4),
+        ]))
+
     # Item 3: Large credits with no stated trade purpose + Counted in + Rule tie-out
     if metrics["large_unexplained_entries"]:
         lu_rows = [[P(t, "thead_small") for t in ("Date", "Amount (INR)", "Counted in (Sec 4 SoF)", "Counterparty & Statement narration")]]
@@ -857,7 +922,7 @@ def generate_analysis_pdf(
         story.append(KeepTogether([
             P(f"Large credits with no stated trade purpose ({len(sorted_lu)} rows, {_inr_whole(tot_lu, True)})", "body"),
             lu_tbl,
-            P(f"Selection rule: Refund-CASH/Samrddhi >= INR 2.00L OR non-recurring one-off >= INR 5.00L. Bucket tie-out: {escape(sum_txt)} = {_inr_whole(tot_lu, True)} total.", "small"),
+            P(f"Selection rule: Unattributed/refund credits >= INR 2.00L OR non-recurring one-off credits >= INR 5.00L. Bucket tie-out: {escape(sum_txt)} = {_inr_whole(tot_lu, True)} total.", "small"),
             Spacer(1, 4),
         ]))
     else:
@@ -900,7 +965,7 @@ def generate_analysis_pdf(
     story.append(P("Section 12 & 13  |  Bank-wise analysis and consolidation scope", "section"))
     bw_rows = [
         [P(t, "thead") for t in ("Bank & Account", "Period", "Credits (INR)", "Debits (INR)", "Strict closing (INR)", "Scope")],
-        [P(f"{escape(bank_metadata.bank_name if bank_metadata and bank_metadata.bank_name else 'Bank Account')} ({escape(bank_metadata.account_number_masked if bank_metadata else 'Masked')})", "table_small"), P(period, "table_small"), P(_inr_whole(strict_analysis.total_credits_paise), "table_small"), P(_inr_whole(strict_analysis.total_debits_paise), "table_small"), P(_inr_whole(strict_analysis.closing_balance_paise), "table_small"), P("Single account (no cross-account consolidation required)", "table_small")],
+        [P(f"{escape(bank_metadata.bank_name if bank_metadata and bank_metadata.bank_name else 'Bank Account')} ({escape(masked_acct)})", "table_small"), P(period, "table_small"), P(_inr_whole(strict_analysis.total_credits_paise), "table_small"), P(_inr_whole(strict_analysis.total_debits_paise), "table_small"), P(_inr_whole(strict_analysis.closing_balance_paise), "table_small"), P("Single account (no cross-account consolidation required)", "table_small")],
     ]
     bw_tbl = Table(bw_rows, colWidths=[115, 92, 70, 70, 74, doc.width - 421], repeatRows=1, hAlign="LEFT")
     bw_tbl.setStyle(_table_style())
@@ -932,31 +997,38 @@ def generate_analysis_pdf(
     # =========================================================================
     # SECTION 15: Important Payment Dates Tracker (Items 2 & 7: Months paid + ✓/– grid + OD Interest)
     # =========================================================================
-    story.append(CondPageBreak(130))
+    story.append(CondPageBreak(90))
     story.append(P("Section 15  |  Important payment dates tracker", "section"))
     all_period_months = sorted({t.txn_date[:7] for t in strict_txns if t.txn_date})
     payment_definitions = [
         ("Electricity / Utility", ("BDTANGEDCO", "TANGEDCO", "TNEB", "BESCOM", "TATA POWER", "ELECTRICITY"), None),
         ("Salaries & Wages", ("SALARY", "PAYROLL", "WAGES", "STIPEND", "BONUS", "SAL ", "SAL/", "STAFF"), None),
-        ("Rent / Lease", ("PREMLATA AGARWAL", "RENT"), "Rent & Utilities"),
-        ("Loan EMIs (Fixed NACH / EMIs)", ("16537017", "18658167", "ADITYABIR", "ABSCBIL", "GODREJFINANCE", "POONAWALLAFIN", "TIIC", "PROTIUM", "AMBIT", "BAJAJ FIN", "CHOLAMANDALAM", "SHRIRAM"), "Loan & EMI"),
-        ("Others: OD Interest Capitalized", ("DEBIT INTEREST",), "Loan & EMI"),
+        ("Rent / Lease", ("RENT", "LEASE"), "Rent & Utilities"),
+        ("Loan EMIs (Fixed NACH / EMIs)", None, "Loan & EMI"),
+        ("Others: OD Interest Capitalized", ("DEBIT INTEREST", "OD INT", "CC INT"), "Loan & EMI"),
         ("GST (GSTNEW / Portal Challans)", ("GSTNEW", "GST CHALLAN", "CGST", "SGST", "IGST"), None),
         ("Income Tax & TDS (TINNEW / CBDT)", ("TINNEW", "CBDT", "INCOME TAX", "TDS"), None),
         ("Customs Duty (ICEGATE)", ("ICEGATE",), None),
     ]
     pay_rows = [[P(t, "thead_small") for t in ("Payment Obligation", "Due Date", "Months Paid", "Monthly Strip & Sum", "Status")]]
     for label, kws, cat_filter in payment_definitions:
-        matched = [
-            t for t in strict_txns
-            if t.debit_paise > 0
-            and t.category != "Bank Charges"
-            and any(k in (t.description_raw or t.description_masked or "").upper() for k in kws)
-        ]
         if label.startswith("Loan EMIs"):
-            matched = [t for t in matched if t.debit_paise != 100]
-        if cat_filter:
-            matched = [t for t in matched if t.category == cat_filter and (not label.startswith("Rent") or "TANGEDCO" not in (t.description_raw or "").upper())]
+            matched = [
+                t for t in strict_txns
+                if t.debit_paise > 0
+                and t.debit_paise != 100
+                and t.category != "Bank Charges"
+                and classify_loan_tier(t)[0].startswith("Fixed EMI")
+            ]
+        else:
+            matched = [
+                t for t in strict_txns
+                if t.debit_paise > 0
+                and t.category != "Bank Charges"
+                and any(k in (t.description_raw or t.description_masked or "").upper() for k in (kws or ()))
+            ]
+            if cat_filter:
+                matched = [t for t in matched if t.category == cat_filter and (not label.startswith("Rent") or "TANGEDCO" not in (t.description_raw or "").upper())]
         if matched:
             paid_months = {t.txn_date[:7] for t in matched if t.txn_date}
             m_strip = " ".join(

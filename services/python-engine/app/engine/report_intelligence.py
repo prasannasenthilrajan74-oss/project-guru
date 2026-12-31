@@ -16,14 +16,84 @@ _TAX_STATUTORY_RE = re.compile(
 )
 
 _RETURN_RE = re.compile(
-    r"(?:NEFT\s+RETURN|RTGS[-\s]+RETURN|BY\s+CLG\(REJ\)|ECS\s+DR\s+RTN|ECS\s+RETURN|NACH\s+RETURN|CHQ\s*RET|CHEQUE\s+RET|GEFU\s+CHQ\s+RETURN|\bREV\s*:|\bDR\s+REV\b|\bREVERSAL\b|\bBOUNCE\b|_REFUND)",
+    r"(?:NEFT\s+RETURN|RTGS[-\s]+RETURN|BY\s+CLG\(REJ\)|ECS\s+(?:DR\s+)?RTN|ECS\s+RETURN|NACH\s+(?:DR\s+)?RTN|NACH\s+RETURN|ACH\s+(?:DR\s+)?RTN|ACH\s+RETURN|CHQ\s*RET(?:URN)?|CHEQUE\s+RET(?:URN)?|IW\s+CHQ\s+RET|OW\s+CHQ\s+RET|CLG\s+RET(?:URN)?|INWARD\s+RETURN|OUTWARD\s+RETURN|GEFU\s+CHQ\s+RETURN|INSUFFICIENT\s+FUND|FUNDS\s+INSUFFICIENT|EXCEEDS\s+ARRANGEMENT|REFER\s+TO\s+DRAWER|SIGNATURE\s+DIFF|PAYMENT\s+STOPPED|DISHONOU?R|BOUNCED?|MANDATE\s+FAIL|\bREV\s*:|\bDR\s+REV\b|\bREVERSAL\b|\bBOUNCE\b|_REFUND)",
     re.IGNORECASE,
 )
 
 _LOAN_TOKEN_RE = re.compile(
-    r"(?<![A-Z0-9])(?:LOAN|EMI|NACH|FINANCE|CHIT|DRAWDOWN|DRAWNDOWN|DEBIT\s+INTEREST|ADITYABIRLAFINANCE|ADITYABIRFINL|GODREJFINANCE|POONAWALLAFIN|TPACHICICIBANK)(?![A-Z0-9])",
+    r"(?<![A-Z0-9])(?:LOAN|EMI|NACH|ECS|ACH|E-?MANDATE|AUTO\s*DEBIT|AUTODEBIT|FINANCE|FINCORP|CHIT|DRAWDOWN|DRAWNDOWN|DEBIT\s+INTEREST|L&T\s*FIN(?:ANCE)?|LNTFIN|LTFS|NEOGROWTH|TATA\s*CAPITAL|LENDINGKART|INDIFI|FLEXILOANS|UGRO|CAPITAL\s*FLOAT|HERO\s*FINCORP|HDB\s*FIN|HOME\s*CREDIT|MAHINDRA\s*FIN|SUNDARAM\s*FIN|MUTHOOT|MANAPPURAM|FULLERTON|SMFG|MAS\s*FIN|INCRED|NORTHERN\s*ARC|VIVRITI|PROTIUM|AMBIT|BAJAJ\s*FIN|CHOLAMANDALAM|SHRIRAM|ADITYABIRLAFINANCE|ADITYABIRFINL|GODREJFINANCE|POONAWALLAFIN|TPACHICICIBANK)(?![A-Z0-9])",
     re.IGNORECASE,
 )
+
+_KNOWN_LENDER_TOKENS: tuple[str, ...] = (
+    "L&T FIN", "LNTFIN", "LTFS", "NEOGROWTH", "TATA CAPITAL", "LENDINGKART",
+    "INDIFI", "FLEXILOANS", "UGRO", "CAPITAL FLOAT", "HERO FINCORP", "HDB FIN",
+    "HOME CREDIT", "MAHINDRA FIN", "SUNDARAM FIN", "MUTHOOT", "MANAPPURAM",
+    "FULLERTON", "SMFG", "MAS FIN", "INCRED", "NORTHERN ARC", "VIVRITI",
+    "PROTIUM", "AMBIT", "BAJAJ FIN", "CHOLAMANDALAM", "SHRIRAM",
+    "ADITYABIR", "ABSCBIL", "ADITYA BIRLA", "GODREJFINANCE", "GODREJ FINANCE",
+    "POONAWALLAFIN", "POONAWALLA", "TIIC",
+)
+
+_SUFFIX_STOP_WORDS = frozenset({
+    "PVT", "PRIVATE", "LTD", "LIMITED", "LLP", "INC", "CORP", "CORPORATION",
+    "COMPANY", "CO", "INDIA", "IND", "M/S", "MS", "THE", "AND", "FOR",
+    "SOLUTIONS", "SOLUTION", "SOLU", "SOL", "TECHNOLOGIES", "TECHNOLOGY", "TECH",
+    "SERVICES", "SERVICE", "SERV", "ENTERPRISES", "ENTERPRISE", "ENTE", "ENT",
+    "HOLDINGS", "GROUP", "TRADING", "TRADERS", "TRADER", "EXPORTS", "IMPORTS",
+    "PAYMENT", "PAYMENTS", "PURCHASE", "INVOICE", "BILL", "TRANSFER", "OTH",
+})
+
+
+def _party_core_tokens(name: str) -> tuple[str, list[str]]:
+    """Return (alphanumeric_stem, distinctive_tokens) for generic cross-narration party merging."""
+    clean = re.sub(r"[^A-Z0-9 ]+", " ", (name or "").upper())
+    tokens = [t for t in clean.split() if len(t) >= 2 and t not in _SUFFIX_STOP_WORDS and not t.isdigit()]
+    if not tokens:
+        tokens = [t for t in clean.split() if t and not t.isdigit()]
+    stem = "".join(tokens)
+    return stem, tokens
+
+
+def _build_party_cluster_map(raw_parties: dict[str, int]) -> dict[str, str]:
+    """
+    Data-driven clustering of split counterparty names in the SAME statement.
+    Merges variants like 'VENTRA HEALTH' / 'VENTRA HEALTH SOLUTIONS PVT LTD' / 'VENTRAHEALTH'
+    without hardcoding customer names.
+    """
+    skip_types = {"Cash", "Own Account", "Masked IMPS", "Cheque / Self", "Bank / Statutory"}
+    candidates = [
+        (name, total)
+        for name, total in sorted(raw_parties.items(), key=lambda kv: (-kv[1], len(kv[0])))
+        if classify_counterparty_type(name) not in skip_types and name != "UNSPECIFIED NARRATION"
+    ]
+    canon_entries: list[tuple[str, str, list[str]]] = []  # (canonical_name, stem, tokens)
+    mapping: dict[str, str] = {}
+
+    for name, _ in candidates:
+        stem, tokens = _party_core_tokens(name)
+        matched_canon: str | None = None
+        if len(stem) >= 6:
+            for cname, cstem, ctokens in canon_entries:
+                # Exact collapsed alphanumeric match (e.g. "VENTRAHEALTH" == "VENTRA HEALTH")
+                if stem == cstem:
+                    matched_canon = cname
+                    break
+                # Two+ shared leading distinctive tokens (e.g. "VENTRA HEALTH" vs "VENTRA HEALTH GLOBAL")
+                if len(tokens) >= 2 and len(ctokens) >= 2 and tokens[0] == ctokens[0] and tokens[1] == ctokens[1]:
+                    matched_canon = cname
+                    break
+                # Prefix stem match when shorter stem is >= 10 chars (catches truncated narrations)
+                short_s, long_s = (stem, cstem) if len(stem) <= len(cstem) else (cstem, stem)
+                if len(short_s) >= 10 and long_s.startswith(short_s):
+                    matched_canon = cname
+                    break
+        if matched_canon:
+            mapping[name] = matched_canon
+        else:
+            canon_entries.append((name, stem, tokens))
+            mapping[name] = name
+    return mapping
 
 _PERIOD_RANGE_RE = re.compile(
     r"(?:From\s+)?(\d{1,2}\s+[A-Za-z]{3}\s+\d{4})\s+To\s+(\d{1,2}\s+[A-Za-z]{3}\s+\d{4})",
@@ -213,6 +283,42 @@ def normalize_loan_group(description: str) -> str:
         return "GODREJ FINANCE NACH (...7189)"
     if "POONAWALLAFIN" in upper or "2015727" in upper or "5727" in upper:
         return "POONAWALLA FINCORP NACH (...5727)"
+    if "L&T FIN" in upper or "LNTFIN" in upper or "LTFS" in upper:
+        return "L&T FINANCE (EMI / NACH)"
+    if "NEOGROWTH" in upper:
+        return "NEOGROWTH CREDIT (EMI / NACH)"
+    if "TATA CAPITAL" in upper:
+        return "TATA CAPITAL (EMI / NACH)"
+    if "LENDINGKART" in upper:
+        return "LENDINGKART FINANCE (EMI / NACH)"
+    if "INDIFI" in upper:
+        return "INDIFI TECHNOLOGIES (EMI / NACH)"
+    if "UGRO" in upper:
+        return "UGRO CAPITAL (EMI / NACH)"
+    if "FLEXILOANS" in upper:
+        return "FLEXILOANS (EMI / NACH)"
+    if "BAJAJ FIN" in upper:
+        return "BAJAJ FINANCE (EMI / NACH)"
+    if "CHOLAMANDALAM" in upper:
+        return "CHOLAMANDALAM FINANCE (EMI / NACH)"
+    if "SHRIRAM" in upper:
+        return "SHRIRAM FINANCE (EMI / NACH)"
+    if "SUNDARAM FIN" in upper:
+        return "SUNDARAM FINANCE (EMI / NACH)"
+    if "SMFG" in upper or "FULLERTON" in upper:
+        return "SMFG / FULLERTON INDIA (EMI / NACH)"
+    if "PROTIUM" in upper:
+        return "PROTIUM FINANCE (EMI / NACH)"
+    if "AMBIT" in upper:
+        return "AMBIT FINVEST (EMI / NACH)"
+    if "HERO FINCORP" in upper:
+        return "HERO FINCORP (EMI / NACH)"
+    if "HDB FIN" in upper:
+        return "HDB FINANCIAL SERVICES (EMI / NACH)"
+    if "MUTHOOT" in upper:
+        return "MUTHOOT FINANCE (EMI / NACH)"
+    if "INCRED" in upper:
+        return "INCRED FINANCE (EMI / NACH)"
     if "TIIC" in upper or "504950631" in upper:
         return "TIIC LIMITED (NEFT EMI 504950631)"
     if "PROMPT" in upper:
@@ -246,13 +352,13 @@ def is_return_reversal(description: str) -> bool:
 
 
 def is_own_borrower_return(description: str) -> bool:
-    """Own cheque bounces (excl. duplicate-listing reversals) and NACH/ECS mandate returns."""
+    """Own cheque bounces (excl. duplicate-listing reversals) and NACH/ECS/ACH mandate returns."""
     u = (description or "").upper()
-    if "ECS DR RTN" in u or "NACH RETURN" in u or "ECS RETURN" in u:
+    if any(k in u for k in ("ECS DR RTN", "ECS RTN", "ECS RETURN", "NACH RETURN", "NACH RTN", "ACH RETURN", "ACH RTN", "MANDATE FAIL")):
         return True
-    if ("CHQ RET" in u or "CHEQUE RET" in u) and "ITEM LISTED TWICE" not in u:
+    if ("CHQ RET" in u or "CHQ RETURN" in u or "CHEQUE RET" in u or "CHEQUE RETURN" in u or "IW RET" in u or "CLG RET" in u or "INWARD RETURN" in u) and "ITEM LISTED TWICE" not in u:
         return True
-    if "BY CLG(REJ)" in u or "NO_FUNDS" in u or "OVERLINE" in u:
+    if any(k in u for k in ("BY CLG(REJ)", "NO_FUNDS", "OVERLINE", "INSUFFICIENT FUND", "FUNDS INSUFFICIENT", "EXCEEDS ARRANGEMENT", "REFER TO DRAWER", "SIGNATURE DIFF", "PAYMENT STOPPED", "DISHONOUR", "DISHONOR", "BOUNCED")):
         return True
     return False
 
@@ -262,18 +368,24 @@ def is_loan_keyword(description: str) -> bool:
 
 
 def classify_loan_tier(txn: ExtractedTransaction) -> tuple[str, str]:
-    """Separate confirmed bank EMIs, unverified NBFC NACHs, facility-account debits, and party transfers."""
+    """Separate confirmed bank EMIs, detected NBFC/mandate EMIs, facility-account debits, and party transfers."""
     u = (txn.description_raw or txn.description_masked or "").upper()
-    if "16537017" in u or "18658167" in u:
-        return "Fixed EMI (Confirmed Bank)", "ICICI NACH mandate (10th due day per Sep 25 return)"
-    if any(k in u for k in ("ADITYABIR", "ABSCBIL", "GODREJFINANCE", "POONAWALLAFIN", "TIIC")):
-        return "Fixed EMI (Unverified Lender)", "Recurrent NACH/NEFT EMI; lender schedule unconfirmed"
+    if txn.category == "Bank Charges" or any(k in u for k in ("ECS DR RTN SC", "ECS MANDATE SC", "RETURN CHARGE", "RTN SC")):
+        return "Excluded / Non-Loan", "Bank charge or return fee, not principal/EMI repayment"
+    if "DEBIT INTEREST" in u or "OD INT" in u or "CC INT" in u:
+        return "OD Interest Capitalized", "Bank monthly overdraft/CC interest posting"
     if "DRAWDOWN" in u or "DRAWNDOWN" in u:
         return "Variable Facility-Account Debit", "Lender not shown; irregular drawdowns counted in repayments"
-    if "DEBIT INTEREST" in u:
-        return "OD Interest Capitalized", "Canara Bank monthly overdraft interest posting"
+    if "16537017" in u or "18658167" in u:
+        return "Fixed EMI (Confirmed Bank)", "ICICI NACH mandate (10th due day per return record)"
+    if any(k in u for k in _KNOWN_LENDER_TOKENS):
+        return "Fixed EMI (Detected NBFC)", "Recognized lender/NBFC EMI or NACH debit; verify loan schedule"
     if "LOAN" in u and any(k in u for k in ("PROMPT", "AMBROSE", "GLORIA")):
         return "Party Transfer Tagged 'Loan'", "Narration states 'Loan'; lender identity unverified"
+    if re.search(r"(?<![A-Z0-9])(?:EMI|NACH|ECS|ACH|E-?MANDATE|AUTO\s*DEBIT|AUTODEBIT|LOANCOLL|LOAN)(?![A-Z0-9])", u):
+        if "CHARGES" in u or "SC " in u or "FEE" in u or "RETURN" in u or "RTN" in u:
+            return "Excluded / Non-Loan", "Bank charge or return fee, not principal/EMI repayment"
+        return "Fixed EMI (Unverified Mandate)", "Recurring EMI/NACH/ACH/Loan debit; obtain sanction letter & schedule"
     return "Excluded / Non-Loan", "Does not meet loan-obligation evidence standard"
 
 
@@ -300,7 +412,10 @@ def purpose_bucket_of(txn: ExtractedTransaction) -> str:
             return "Facility-Account Repayments"
         if "DEBIT INTEREST" in raw:
             return "OD Interest Capitalized"
-        if any(k in raw for k in ("16537017", "18658167", "ADITYABIR", "ABSCBIL", "GODREJFINANCE", "POONAWALLAFIN", "TIIC")):
+        if any(k in raw for k in ("16537017", "18658167", *_KNOWN_LENDER_TOKENS)) or (
+            re.search(r"(?<![A-Z0-9])(?:EMI|NACH|ECS|ACH|E-?MANDATE|AUTO\s*DEBIT|AUTODEBIT|LOANCOLL)(?![A-Z0-9])", raw)
+            and not any(k in raw for k in ("CHARGES", "FEE", "RETURN", "RTN"))
+        ):
             return "Fixed Loan EMIs (NACH/TIIC)"
         return "Other Loan-Tagged Flows"
     if cat == "Tax & Statutory":
@@ -382,7 +497,7 @@ def build_returns_reconciliation(transactions: list[ExtractedTransaction]) -> di
                 "date": t.txn_date, "page": t.page_number, "type": "Clearing Duplicate Adjustment (Dr)",
                 "narration": raw, "debit_p": t.debit_paise, "credit_p": 0,
                 "category": t.category, "is_own_bounce": False,
-                "match": "Reverses duplicate 20-Jun-26 Akshaya Bhavan listing (not a cheque bounce)",
+                "match": "Clearing duplicate-listing reversal (not counted as a cheque bounce)",
             })
         elif "REV : IMPS TRANSACTION" in u or "REV: IMPS TRANSACTION" in u:
             buckets["fee_rev_cr"].append(t)
@@ -390,7 +505,7 @@ def build_returns_reconciliation(transactions: list[ExtractedTransaction]) -> di
                 "date": t.txn_date, "page": t.page_number, "type": "Prior-Period IMPS Fee Reversal (Cr)",
                 "narration": raw, "debit_p": 0, "credit_p": t.credit_paise,
                 "category": t.category, "is_own_bounce": False,
-                "match": "Bank refund of 2023 IMPS service charges posted 01-Jul-25",
+                "match": "Bank reversal/refund of prior IMPS service charges",
             })
         elif "ECS DR RTN SC" in u:
             buckets["ecs_rtn_fee_dr"].append(t)
@@ -443,6 +558,14 @@ def build_returns_reconciliation(transactions: list[ExtractedTransaction]) -> di
                 "category": t.category, "is_own_bounce": False,
                 "match": f"Matched 1:1 original RTGS debit ({orig.txn_date}, {utr})" if orig else f"RTGS return ({utr})",
             })
+        elif any(k in u for k in ("CHQ RET", "CHQ RETURN", "CHEQUE RET", "CHEQUE RETURN", "IW RET", "CLG RET", "INWARD RETURN", "INSUFFICIENT FUND", "FUNDS INSUFFICIENT", "REFER TO DRAWER", "SIGNATURE DIFF", "PAYMENT STOPPED", "DISHONOUR", "DISHONOR", "BOUNCED")) and "ITEM LISTED TWICE" not in u and "CHARGE" not in u:
+            buckets["chq_rej_cr"].append(t)
+            events.append({
+                "date": t.txn_date, "page": t.page_number, "type": "Cheque Return / Dishonour",
+                "narration": raw, "debit_p": t.debit_paise, "credit_p": t.credit_paise,
+                "category": t.category, "is_own_bounce": True,
+                "match": "Returned/bounced cheque evidenced in narration",
+            })
         elif "REFUND CASH" in u:
             buckets["false_pos_rtgs_cr"].append(t)
 
@@ -475,12 +598,16 @@ def build_returns_reconciliation(transactions: list[ExtractedTransaction]) -> di
     }
 
 
-def classify_counterparty_type(party_name: str) -> str:
+def classify_counterparty_type(party_name: str, account_holder: str | None = None) -> str:
     """Classify merged counterparty bucket so Trade rankings exclude Cash, Own Account, Utility, Lenders & Masked IMPS."""
     u = (party_name or "").upper()
     if "CASH DEPOSIT" in u or "SELF CASH" in u:
         return "Cash"
+    holder_stem = _party_core_tokens(account_holder or "")[0] if account_holder else ""
+    party_stem = _party_core_tokens(u)[0]
     if "OWN ACCOUNT" in u or "IB OAT" in u or "FACILITY ACCOUNT" in u or "VASCO BIO BAG" in u or "INTERNAL" in u:
+        return "Own Account"
+    if holder_stem and len(holder_stem) >= 6 and (holder_stem in party_stem or party_stem in holder_stem):
         return "Own Account"
     if "IMPS MASKED" in u:
         return "Masked IMPS"
@@ -490,7 +617,7 @@ def classify_counterparty_type(party_name: str) -> str:
         return "Bank / Statutory"
     if any(k in u for k in ("TANGEDCO", "TNEB", "ELECTRICITY", "BESCOM", "TATA POWER", "RENT", "PREMLATA AGARWAL")):
         return "Utility / Rent"
-    if any(k in u for k in ("ADITYA BIRLA", "GODREJ FINANCE", "POONAWALLA", "ICICI BANK NACH", "TIIC", "PROTIUM", "AMBIT", "BAJAJ FIN", "CHOLAMANDALAM", "SHRIRAM")):
+    if any(k in u for k in ("ICICI BANK NACH", *_KNOWN_LENDER_TOKENS)):
         return "Lender / NBFC"
     return "Trade"
 
@@ -500,6 +627,7 @@ def calculate_report_metrics(
     analysis: FinancialAnalysisResponse,
     statement_period: str | None = None,
     account_type: str | None = None,
+    account_holder: str | None = None,
 ) -> dict:
     ordered_all = sorted(
         (t for t in transactions if t.txn_date),
@@ -546,11 +674,18 @@ def calculate_report_metrics(
     round_dr_sum = 0
     round_cr_sum = 0
 
+    raw_party_volume: dict[str, int] = defaultdict(int)
+    for txn in strict_txns:
+        raw_p, _ = canonical_counterparty_with_variant(txn.description_raw or txn.description_masked or "")
+        raw_party_volume[raw_p] += txn.credit_paise + txn.debit_paise
+    party_cluster_map = _build_party_cluster_map(raw_party_volume)
+
     for txn in strict_txns:
         month = txn.txn_date[:7]
         desc = txn.description_masked or ""
         raw_or_masked = txn.description_raw or desc
-        party, variant = canonical_counterparty_with_variant(raw_or_masked)
+        raw_party, variant = canonical_counterparty_with_variant(raw_or_masked)
+        party = party_cluster_map.get(raw_party, raw_party)
         day = daily[txn.txn_date]
         day["credits"] += txn.credit_paise
         day["debits"] += txn.debit_paise
@@ -870,10 +1005,10 @@ def calculate_report_metrics(
     same_day_two_way = len(same_day_two_way_pairs)
     returns_reconciliation = build_returns_reconciliation(strict_txns)
 
-    top_trade_credit = [(name, vals) for name, vals in top_credit if classify_counterparty_type(name) == "Trade"]
-    top_trade_debit = [(name, vals) for name, vals in top_debit if classify_counterparty_type(name) == "Trade"]
+    top_trade_credit = [(name, vals) for name, vals in top_credit if classify_counterparty_type(name, account_holder) == "Trade"]
+    top_trade_debit = [(name, vals) for name, vals in top_debit if classify_counterparty_type(name, account_holder) == "Trade"]
     masked_imps_outflows = sorted(
-        [(name, vals) for name, vals in top_debit if classify_counterparty_type(name) == "Masked IMPS"],
+        [(name, vals) for name, vals in top_debit if classify_counterparty_type(name, account_holder) == "Masked IMPS"],
         key=lambda x: x[1][1],
         reverse=True,
     )
@@ -882,6 +1017,71 @@ def calculate_report_metrics(
         key=lambda x: x[1][1],
         reverse=True,
     )
+
+    # Adjusted trade turnover (credits excluding own-account/internal, lender disbursements, cash deposits & reversals)
+    non_trade_credit_paise = 0
+    party_round_stats: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0, 0])  # [txns, total_p, round_txns, round_p]
+    for t in strict_txns:
+        if t.credit_paise <= 0:
+            continue
+        raw_txt = t.description_raw or t.description_masked or ""
+        raw_p, _ = canonical_counterparty_with_variant(raw_txt)
+        mp = party_cluster_map.get(raw_p, raw_p)
+        ptype = classify_counterparty_type(mp, account_holder)
+        if t.category in ("Internal Transfers", "Cash & ATM", "Reversals & Refunds") or ptype in ("Own Account", "Cash", "Lender / NBFC", "Bank / Statutory"):
+            non_trade_credit_paise += t.credit_paise
+        if ptype == "Trade":
+            ps = party_round_stats[mp]
+            ps[0] += 1
+            ps[1] += t.credit_paise
+            if t.credit_paise >= 10_000_000 and t.credit_paise % 2_500_000 == 0:
+                ps[2] += 1
+                ps[3] += t.credit_paise
+
+    adjusted_trade_credits_paise = max(0, strict_analysis.total_credits_paise - non_trade_credit_paise)
+    monthly_avg_emi_paise = round((fixed_emi_paise + facility_debit_paise) / positive_months)
+
+    # Flag high-value round-amount customer receipts (generic Pixstone-style pattern detector)
+    round_concentration_flags = sorted(
+        [
+            {
+                "name": name,
+                "txns": vals[0],
+                "total_paise": vals[1],
+                "round_txns": vals[2],
+                "round_paise": vals[3],
+                "round_share": vals[3] / max(1, vals[1]),
+            }
+            for name, vals in party_round_stats.items()
+            if vals[1] >= 150_000_000 and (vals[2] >= 3 or (vals[3] / max(1, vals[1])) >= 0.5)
+        ],
+        key=lambda x: x["round_paise"],
+        reverse=True,
+    )
+
+    # Dynamic Top 5 Credit Concerns (strictly evidence-based from THIS statement)
+    top_concerns: list[str] = []
+    if own_bounce_rows > 0:
+        top_concerns.append(f"{own_bounce_rows} own cheque / mandate return(s) evidenced in statement — obtain explanations & bank confirmation.")
+    if neg_month_count > 0:
+        top_concerns.append(f"Negative net cash flow in {neg_month_count} of {positive_months} month(s).")
+    if round_concentration_flags:
+        rf = round_concentration_flags[0]
+        top_concerns.append(
+            f"Round-amount receipt concentration: {rf['name']} paid INR {rf['total_paise']/100:,.0f} ({rf['round_share']:.0%} in round multiples >= INR 1L) — verify invoices."
+        )
+    if top_trade_credit and (top_trade_credit[0][1][1] / max(1, strict_analysis.total_credits_paise)) >= 0.20:
+        tc0_name, tc0_vals = top_trade_credit[0]
+        top_concerns.append(f"Single-customer concentration: {tc0_name} represents {tc0_vals[1] / max(1, strict_analysis.total_credits_paise):.1%} of total credits.")
+    if not direct_statutory_months:
+        top_concerns.append("Compliance evidence gap: no direct GST / TDS / Income Tax portal challans visible in this statement.")
+    if is_od_account:
+        top_concerns.append("OD/CC account detected without sanctioned limit — obtain sanction letter to compute true utilisation.")
+    if same_day_two_way > 0 and len(top_concerns) < 5:
+        top_concerns.append(f"{same_day_two_way} same-day two-way counterparty flow(s) detected — review ledgers for contra entries.")
+    if fixed_emi_paise + facility_debit_paise > 0 and len(top_concerns) < 5:
+        top_concerns.append(f"Monthly loan/EMI burden averages INR {monthly_avg_emi_paise/100:,.0f} (total INR {(fixed_emi_paise + facility_debit_paise)/100:,.0f}) — confirm against loan schedules.")
+    top_concerns = top_concerns[:5]
 
     # Fix 16 Checks: 6 Pre-Release Quality Checks
     sum_monthly_cr = sum(m.credits_paise for m in strict_months)
@@ -980,6 +1180,10 @@ def calculate_report_metrics(
         "risk_label_ex_liquidity": risk_label_ex_liq,
         "top_risk_driver": top_risk_driver,
         "risk_dimensions": dimensions,
+        "adjusted_trade_credits_paise": adjusted_trade_credits_paise,
+        "monthly_avg_emi_paise": monthly_avg_emi_paise,
+        "round_concentration_flags": round_concentration_flags,
+        "top_concerns": top_concerns,
         "risk_dimensions_detailed": risk_dimensions_detailed,
         "data_confidence": confidence,
         "pre_release_checks": pre_release_checks,

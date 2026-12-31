@@ -14,17 +14,60 @@ from app.models import (
 )
 
 ENGINE_VERSION = "1.0.0"
-CLASSIFICATION_VERSION = "2.1.0"
+CLASSIFICATION_VERSION = "2.2.0"
 
 _WORD_CHARGE_RE = re.compile(
     r"\b(?:FEE|FEES|AMC|CHRG|CHGS|SC|CIBIL\s+CHARGES|BANK\s+CHARGES|PROCESSING\s+FEE|RETURN\s+CHARGE|PENAL\s+INT)\b"
 )
-_BOUNDARY_LOAN_RE = re.compile(r"(?<![A-Z0-9])(?:EMI|NACH|ECS)(?![A-Z0-9])")
+_BOUNDARY_LOAN_RE = re.compile(r"(?<![A-Z0-9])(?:EMI|NACH|ECS|ACH|L&T\s*FIN|LTFS)(?![A-Z0-9])")
+_BOUNDARY_TRAVEL_RE = re.compile(
+    r"\b(?:UBER|OLA|INDIGO|IRCTC|AIRLINE|AIRWAYS|HOTEL|HOTELS|SWIGGY|ZOMATO|FUEL|PETROL|DIESEL|FASTAG)\b"
+)
+_FEE_REVERSAL_RE = re.compile(r"\b(?:REV|REVERSAL|REFUND|REBATE|WAIVER|CASHBACK|REIMB)\b")
 
 # Evaluates financial purpose BEFORE generic transfer rails so "SC NEFT", "IMPS SC",
 # "IMPSCHARGE", and "REV: IMPS TRANSACTION CHARGES" never fall into Transfers & UPI.
 CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
-    ("Reversals & Refunds", ("NEFT RETURN", "RTGS-RETURN", "RTGS RETURN", "BY CLG(REJ)", "ECS RETURN", "NACH RETURN", "CHQ RET", "GEFU CHQ RETURN", "-DR REV", "DR REV/", "REV : IMPS TRANSACTION", "REV: IMPS TRANSACTION", "REVERSAL", "_REFUND")),
+    (
+        "Reversals & Refunds",
+        (
+            "NEFT RETURN",
+            "RTGS-RETURN",
+            "RTGS RETURN",
+            "BY CLG(REJ)",
+            "ECS RETURN",
+            "ECS RTN",
+            "NACH RETURN",
+            "NACH RTN",
+            "ACH RETURN",
+            "ACH RTN",
+            "CHQ RET",
+            "CHQ RETURN",
+            "CHEQUE RET",
+            "CHEQUE RETURN",
+            "IW RET",
+            "OW RET",
+            "CLG RET",
+            "INWARD RETURN",
+            "OUTWARD RETURN",
+            "GEFU CHQ RETURN",
+            "INSUFFICIENT FUND",
+            "FUNDS INSUFFICIENT",
+            "EXCEEDS ARRANGEMENT",
+            "REFER TO DRAWER",
+            "SIGNATURE DIFF",
+            "PAYMENT STOPPED",
+            "DISHONOUR",
+            "BOUNCED",
+            "MANDATE FAIL",
+            "-DR REV",
+            "DR REV/",
+            "REV : IMPS TRANSACTION",
+            "REV: IMPS TRANSACTION",
+            "REVERSAL",
+            "_REFUND",
+        ),
+    ),
     ("Tax & Statutory", ("GSTNEW", "TINNEW", "ICEGATE", "GST:CGTMSE", "GST:NESL", "GST CHARGES", "GST CHALLAN", "CGST", "SGST", "IGST", "INCOME TAX", "CBDT", "CHALLAN", "EPFO", "ESIC", "PROF TAX")),
     (
         "Bank Charges",
@@ -81,17 +124,50 @@ CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
             "CC INT",
             "INTEREST",
             "DRAWDOWN",
+            "DRAWNDOWN",
+            "E-MANDATE",
+            "EMANDATE",
+            "AUTO DEBIT",
+            "AUTODEBIT",
+            "L&T FINANCE",
+            "L&T FIN",
+            "LNTFIN",
+            "NEOGROWTH",
+            "TATA CAPITAL",
+            "LENDINGKART",
+            "INDIFI",
+            "FLEXILOANS",
+            "UGRO CAPITAL",
+            "UGRO",
+            "CAPITAL FLOAT",
+            "HERO FINCORP",
+            "HDB FIN",
+            "HOME CREDIT",
+            "MAHINDRA FIN",
+            "SUNDARAM FIN",
+            "MUTHOOT",
+            "MANAPPURAM",
+            "FULLERTON",
+            "SMFG",
+            "MAS FINANCIAL",
+            "INCRED",
+            "NORTHERN ARC",
+            "VIVRITI",
+            "PROTIUM",
+            "AMBIT FIN",
             "GODREJFINANCE",
             "POONAWALLAFIN",
             "ADITYABIRLAFINANCE",
+            "ADITYABIRFINL",
             "BAJAJ FIN",
             "CHOLAMANDALAM",
+            "SHRIRAM FIN",
             "SHRIRAM",
         ),
     ),
     ("Rent & Utilities", ("RENT", "LEASE", "ELECTRICITY", "TANGEDCO", "TNEB", "BESCOM", "TATA POWER", "WATER", "BROADBAND", "AIRTEL", "JIO", "ACT FIBER")),
     ("Cloud & Software", ("AWS", "AMAZON WEB", "AZURE", "GOOGLE CLOUD", "GITHUB", "SAAS", "RAZORPAY", "ZOHO", "TALLY", "KARZA")),
-    ("Travel & Dining", ("UBER", "OLA", "INDIGO", "IRCTC", "AIRLINE", "HOTEL", "SWIGGY", "ZOMATO", "FUEL", "PETROL", "DIESEL", "FASTAG")),
+    ("Travel & Dining", ()),
     (
         "Internal Transfers",
         ("IB OAT", "IB IFT", "OWN ACCOUNT", "FROM CASA", "BY XFER", "TR VALAS", "EBANK TR", "FUNDS TRANSFER", "SWEEP", "INTERNAL"),
@@ -139,9 +215,23 @@ def classify_transaction(
     upper = (description or "").upper()
     channel, channel_tok = detect_payment_channel(upper)
 
+    is_credit_only = credit_paise > 0 and debit_paise == 0
     matched_cat = "Operating & General"
     matched_kw: Optional[str] = None
     for category, keywords in CATEGORY_RULES:
+        if category == "Bank Charges" and is_credit_only and not _FEE_REVERSAL_RE.search(upper):
+            # Inward customer receipts (e.g. laptop hire income, sales, rentals) must never be misclassified as Bank Charges
+            continue
+        if category == "Travel & Dining":
+            tm = _BOUNDARY_TRAVEL_RE.search(upper)
+            if tm is not None:
+                matched_cat = "Travel & Dining"
+                matched_kw = tm.group(0)
+                break
+            continue
+        if category == "Rent & Utilities" and is_credit_only and any(k in upper for k in ("HIRE", "RENT", "LEASE")) and not any(k in upper for k in ("REV", "REFUND")):
+            # Hire / rental income is trade turnover, not a premises expense
+            continue
         hit = next((kw for kw in keywords if kw in upper), None)
         if hit is not None:
             matched_cat = category

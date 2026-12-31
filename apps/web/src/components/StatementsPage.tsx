@@ -1,7 +1,7 @@
-import { DragEvent, FormEvent, useEffect, useState } from "react";
-import { downloadWithAuth, fmtDate, rupees } from "../lib/api";
+import { DragEvent, FormEvent, useEffect, useRef, useState } from "react";
+import { downloadWithAuth, fmtBytes, fmtDate, rupees } from "../lib/api";
 import { Doc, Folder, ReportMode, Statement } from "../types";
-import { IconDownload, IconExternal, IconSend, IconTrash, IconUpload } from "./Icons";
+import { IconCheck, IconDownload, IconExternal, IconSend, IconShield, IconTrash, IconUpload } from "./Icons";
 import { PasswordInput } from "./PasswordInput";
 
 type ApiFn = (path: string, init?: RequestInit) => Promise<Response>;
@@ -72,6 +72,7 @@ export function StatementsPage(props: StatementsPageProps) {
   const [dragActive, setDragActive] = useState(false);
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string>("");
   const [pdfPreviewLoading, setPdfPreviewLoading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const reportUrl =
     selected && selected.analysis
@@ -117,11 +118,28 @@ export function StatementsPage(props: StatementsPageProps) {
     };
   }, [api, reportUrl]);
 
+  function addFiles(incoming: FileList | File[]) {
+    const list = Array.from(incoming);
+    if (!list.length) return;
+    setPickedFiles((prev) => {
+      const merged = [...prev];
+      for (const file of list) {
+        if (merged.length >= 5) break;
+        const dup = merged.some((p) => p.name === file.name && p.size === file.size);
+        if (!dup) merged.push(file);
+      }
+      return merged;
+    });
+  }
+
+  function removePickedFile(index: number) {
+    setPickedFiles((prev) => prev.filter((_, i) => i !== index));
+  }
+
   function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
     setDragActive(false);
-    const list = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
-    if (list.length) setPickedFiles(list.slice(0, 5));
+    if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files);
   }
 
   async function submitUpload(e: FormEvent) {
@@ -198,52 +216,131 @@ export function StatementsPage(props: StatementsPageProps) {
     : "";
   const folderOptions = Array.from(new Set(["Root", ...folders.map((f) => f.full_path)]));
 
-  // State 1: Clean Upload Welcome Screen ("+ New Chat" / Nothing selected yet)
+  // State 1: Redesigned Upload Welcome Screen ("+ New Chat" / Nothing selected yet)
   if (!selected && !pendingBatch) {
     return (
-      <div className="chat-workspace">
-        <div className="chat-welcome-card">
-          <h2>Start a New Financial Analysis</h2>
-          <p className="chat-lead">
-            Upload your bank statement PDF (or up to 5 accounts together). After uploading, click{" "}
-            <strong>Run Analysis</strong> to generate your report and ask any questions in simple plain English.
-          </p>
+      <div className="chat-workspace upload-workspace">
+        <div className="upload-steps-strip" aria-label="Analysis workflow">
+          <div className="upload-step-pill active">
+            <span className="upload-step-num">1</span>
+            <div>
+              <strong>Upload PDFs</strong>
+              <small>1 to 5 bank accounts</small>
+            </div>
+          </div>
+          <div className="upload-step-line" aria-hidden="true" />
+          <div className="upload-step-pill">
+            <span className="upload-step-num">2</span>
+            <div>
+              <strong>Run Analysis</strong>
+              <small>Balances reconciled</small>
+            </div>
+          </div>
+          <div className="upload-step-line" aria-hidden="true" />
+          <div className="upload-step-pill">
+            <span className="upload-step-num">3</span>
+            <div>
+              <strong>Report &amp; AI Chat</strong>
+              <small>Download PDF or ask</small>
+            </div>
+          </div>
+        </div>
+
+        <div className="chat-welcome-card upload-hero-card">
+          <div className="upload-hero-head">
+            <div>
+              <h2>Upload Bank Statements</h2>
+              <p className="chat-lead" style={{ marginBottom: 0 }}>
+                Drop up to 5 PDF statements together for a single or consolidated credit analysis.
+              </p>
+            </div>
+            <span className={`upload-count-badge ${pickedFiles.length > 0 ? "has-files" : ""}`}>
+              {pickedFiles.length} / 5 accounts
+            </span>
+          </div>
 
           <form className="chat-upload-form" onSubmit={submitUpload}>
             <div
-              className={`chat-dropzone ${dragActive ? "drag-active" : ""}`}
+              className={`chat-dropzone upload-dropzone ${dragActive ? "drag-active" : ""} ${pickedFiles.length > 0 ? "has-files" : ""}`}
               onDragOver={(e) => {
                 e.preventDefault();
                 setDragActive(true);
               }}
               onDragLeave={() => setDragActive(false)}
               onDrop={handleDrop}
+              onClick={() => fileInputRef.current?.click()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              aria-label="Choose or drag and drop bank statement files"
             >
-              <div className="metric-icon" style={{ marginBottom: 4 }}>
-                <IconUpload size={22} />
+              <div className="upload-icon-tile">
+                <IconUpload size={26} />
               </div>
               <strong>
-                {pickedFiles.length
-                  ? `${pickedFiles.length} file(s) ready: ${pickedFiles.map((f) => f.name).join(", ")}`
-                  : "Drag & drop 1 to 5 bank statements here"}
+                {dragActive
+                  ? "Drop your statements here"
+                  : pickedFiles.length >= 5
+                    ? "Maximum of 5 statements selected"
+                    : "Drag & drop bank statements here"}
               </strong>
-              <small>Supports PDF (including scanned PDFs), CSV, TXT, PNG, and JPG · Max 25 MB per file</small>
+              <small>PDF (digital or scanned), CSV, TXT, PNG, JPG · Max 25 MB per file</small>
+              <button
+                type="button"
+                className="secondary-button upload-browse-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  fileInputRef.current?.click();
+                }}
+              >
+                {pickedFiles.length ? "Add more files" : "Browse files"}
+              </button>
               <input
+                ref={fileInputRef}
                 type="file"
                 accept=".pdf,.csv,.txt,.png,.jpg,.jpeg"
                 multiple
+                style={{ display: "none" }}
                 onChange={(e) => {
-                  const list = e.target.files ? Array.from(e.target.files).slice(0, 5) : [];
-                  setPickedFiles(list);
+                  if (e.target.files?.length) addFiles(e.target.files);
+                  e.target.value = "";
                 }}
               />
             </div>
 
-            <div className="chat-upload-options">
+            {pickedFiles.length > 0 && (
+              <div className="upload-file-queue" aria-label="Selected files">
+                {pickedFiles.map((file, idx) => (
+                  <div key={`${file.name}-${file.size}-${idx}`} className="upload-file-pill">
+                    <span className="upload-file-badge">PDF</span>
+                    <div className="upload-file-info">
+                      <strong>{file.name}</strong>
+                      <small>{fmtBytes(file.size)}</small>
+                    </div>
+                    <button
+                      type="button"
+                      className="upload-file-remove"
+                      onClick={() => removePickedFile(idx)}
+                      aria-label={`Remove ${file.name}`}
+                      title="Remove file"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="chat-upload-options upload-options-grid">
               <label className="field-label">
-                Password (only if PDF is locked)
+                PDF password (only if locked)
                 <PasswordInput
-                  placeholder="Leave blank if no password"
+                  placeholder="Leave blank if unlocked"
                   value={pdfPassword}
                   onChange={setPdfPassword}
                 />
@@ -260,36 +357,51 @@ export function StatementsPage(props: StatementsPageProps) {
               </label>
             </div>
 
-            <button className="primary-button chat-big-btn" disabled={loading || readOnly || !pickedFiles.length} title={readOnly ? readOnlyReason : undefined}>
-              {readOnly
-                ? "Read-only access (renew to upload)"
-                : loading
-                  ? "Reading bank statement…"
-                  : pickedFiles.length > 1
-                    ? `Upload ${pickedFiles.length} Statements`
-                    : "Upload Statement"}
-            </button>
+            <div className="upload-submit-row">
+              <div className="upload-privacy-inline">
+                <IconShield size={16} />
+                <span>Encrypted at rest · Auto-deleted after 7 days · 21 bank formats supported</span>
+              </div>
+              <button
+                className="primary-button chat-big-btn upload-submit-btn"
+                disabled={loading || readOnly || !pickedFiles.length}
+                title={readOnly ? readOnlyReason : undefined}
+              >
+                {loading && <span className="btn-spinner" aria-hidden="true" />}
+                {readOnly
+                  ? "Read-only access"
+                  : loading
+                    ? "Extracting transactions…"
+                    : pickedFiles.length > 1
+                      ? `Upload ${pickedFiles.length} Statements`
+                      : "Upload & Read Statement"}
+              </button>
+            </div>
           </form>
 
           {statements.length > 0 && (
-            <div className="chat-recent-box">
-              <div className="chat-recent-title">Or open a saved report from history:</div>
+            <div className="chat-recent-box upload-recent-box">
+              <div className="chat-recent-title">Recent saved analyses</div>
               <div className="chat-recent-list">
                 {statements.slice(0, 4).map((s) => (
                   <button
                     key={s.id}
                     type="button"
-                    className="chat-recent-item"
+                    className="chat-recent-item upload-recent-row"
                     onClick={() => void onOpenStatement(s.id)}
                   >
-                    <span>
+                    <span className={`upload-recent-icon ${s.analyzed ? "done" : ""}`}>
+                      {s.analyzed ? <IconCheck size={16} /> : <IconUpload size={16} />}
+                    </span>
+                    <span className="upload-recent-copy">
                       <strong>{s.filename}</strong>
                       <small>
-                        {s.analyzed ? "Report Ready" : "Waiting for Analysis"} · {s.transaction_count} transactions ·{" "}
-                        {fmtDate(s.created_at)}
+                        {s.transaction_count.toLocaleString()} transactions · {fmtDate(s.created_at)}
                       </small>
                     </span>
-                    <span className="muted">Open →</span>
+                    <span className={`status-pill ${s.analyzed ? "pill-green" : "pill-amber"}`}>
+                      {s.analyzed ? "Report Ready" : "Ready to Run"}
+                    </span>
                   </button>
                 ))}
               </div>
