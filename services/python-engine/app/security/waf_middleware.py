@@ -434,10 +434,17 @@ class BankIntelWAFMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
+        path = request.url.path
+        if path == "/health" and request.method in {"GET", "HEAD"}:
+            request_id = str(uuid.uuid4())
+            request.state.request_id = request_id
+            response = await call_next(request)
+            _apply_security_headers(request, response, request_id)
+            return response
+
         request_id = str(uuid.uuid4())
         request.state.request_id = request_id
         client_ip = resolve_client_ip(request)
-        path = request.url.path
 
         rate_hit = _check_rate_limit(client_ip, path)
         if rate_hit is not None:

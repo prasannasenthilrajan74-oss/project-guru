@@ -154,7 +154,7 @@ def verify_service_token(
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
+async def health() -> dict[str, str]:
     return {"status": "ok", "service": "python-engine", "engine_version": "1.0.0"}
 
 

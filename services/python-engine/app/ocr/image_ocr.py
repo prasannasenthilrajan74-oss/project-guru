@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-import cv2
-import numpy as np
+from typing import TYPE_CHECKING
+
 import pymupdf as fitz
+
+if TYPE_CHECKING:
+    import numpy as np
 
 _OCR_INSTANCE = None
 
@@ -56,6 +59,9 @@ def preprocess_scan_image(image_rgb: np.ndarray) -> tuple[np.ndarray, float]:
     Stage 2a: OpenCV scan enhancement (deskew + CLAHE contrast + light denoising).
     Returns (enhanced_rgb_image, skew_angle_deg).
     """
+    import cv2
+    import numpy as np
+
     gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
 
     # Estimate slight skew angle on inverted binary mask (bounded within +-8 deg)
@@ -121,6 +127,9 @@ def _detect_grid_rows(image_rgb: np.ndarray) -> list[list[tuple[int, int, int, i
     Stage 2b: Detect horizontal & vertical rule lines for bordered scanned tables.
     Returns rows of cell boxes (x0, y0, x1, y1) if a clean grid (>=3 cols, >=3 rows) is found.
     """
+    import cv2
+    import numpy as np
+
     gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
     h, w = gray.shape[:2]
     bw = cv2.adaptiveThreshold(~gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY, 15, -2)
