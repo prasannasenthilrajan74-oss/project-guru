@@ -637,8 +637,28 @@ def calculate_report_metrics(
     period_start, period_end = parse_statement_period(statement_period)
     if period_end and ordered_all:
         period_end_iso = period_end.isoformat()
-        strict_txns = [t for t in ordered_all if (t.txn_date or "") <= period_end_iso]
-        subsequent_txns = [t for t in ordered_all if (t.txn_date or "") > period_end_iso]
+        candidate_strict = [t for t in ordered_all if (t.txn_date or "") <= period_end_iso]
+        candidate_sub = [t for t in ordered_all if (t.txn_date or "") > period_end_iso]
+        # Only isolate post-period rows when they are a genuine short tail (<=10 rows within <=7 days of period_end).
+        # Merged multi-period PDFs (e.g. Jul-Sep header merged with Oct-Dec pages) must include ALL transactions.
+        max_sub_gap_days = 0
+        if candidate_sub:
+            try:
+                max_sub_date = date.fromisoformat(candidate_sub[-1].txn_date or "")
+                max_sub_gap_days = (max_sub_date - period_end).days
+            except ValueError:
+                max_sub_gap_days = 999
+        if candidate_sub and len(candidate_sub) <= 10 and max_sub_gap_days <= 7 and candidate_strict:
+            strict_txns = candidate_strict
+            subsequent_txns = candidate_sub
+        else:
+            strict_txns = ordered_all
+            subsequent_txns = []
+            if candidate_sub:
+                try:
+                    period_end = date.fromisoformat(ordered_all[-1].txn_date or "")
+                except ValueError:
+                    period_end = None
     else:
         strict_txns = ordered_all
         subsequent_txns = []

@@ -308,7 +308,10 @@ def _monthly_chart(analysis: FinancialAnalysisResponse, width: float, font_reg: 
         [m.credits_paise / 10_000_000 for m in analysis.monthly_cash_flow],
         [m.debits_paise / 10_000_000 for m in analysis.monthly_cash_flow],
     ]
-    chart.categoryAxis.categoryNames = [date.fromisoformat(m.month + "-01").strftime("%b") for m in analysis.monthly_cash_flow]
+    chart.categoryAxis.categoryNames = [
+        _month_label(m.month)[:3] if re.match(r"^\d{4}-\d{2}$", m.month or "") else str(m.month or "?")[:6]
+        for m in analysis.monthly_cash_flow
+    ]
     chart.categoryAxis.labels.fontName = font_reg
     chart.categoryAxis.labels.fontSize = 6
     chart.categoryAxis.labels.dy = -4
@@ -439,9 +442,12 @@ def generate_analysis_pdf(
             dates.append(date.fromisoformat(txn.txn_date or ""))
         except ValueError:
             continue
-    period = bank_metadata.statement_period if bank_metadata and bank_metadata.statement_period else (
-        f"{min(dates):%d %b %Y} to {max(dates):%d %b %Y}" if dates else "Not detected"
-    )
+    if metrics.get("period_start") and metrics.get("period_end"):
+        period = f"{metrics['period_start']:%d %b %Y} to {metrics['period_end']:%d %b %Y}"
+    else:
+        period = bank_metadata.statement_period if bank_metadata and bank_metadata.statement_period else (
+            f"{min(dates):%d %b %Y} to {max(dates):%d %b %Y}" if dates else "Not detected"
+        )
     files = ", ".join(escape(name) for name in document_names) or "Uploaded bank statement"
     masked_acct = _mask_account_number(
         (bank_metadata.account_number_masked or bank_metadata.account_number_raw) if bank_metadata else None
@@ -580,7 +586,10 @@ def generate_analysis_pdf(
         ]
         sub_tbl = Table(sub_rows, colWidths=[116, 128, 34, 78, 78, doc.width - 434], repeatRows=1, hAlign="LEFT")
         sub_tbl.setStyle(tbl_style())
-        sub_desc = "; ".join(f"{escape(t.description_raw or t.description_masked)} ({_inr(t.debit_paise or t.credit_paise)}, posted {_date_label(t.txn_date)})" for t in subsequent_txns)
+        sub_preview = subsequent_txns[:5]
+        sub_desc = "; ".join(f"{escape((t.description_raw or t.description_masked or '')[:64])} ({_inr(t.debit_paise or t.credit_paise)}, posted {_date_label(t.txn_date)})" for t in sub_preview)
+        if len(subsequent_txns) > 5:
+            sub_desc += f"; +{len(subsequent_txns) - 5} more subsequent row(s)"
         story.append(KeepTogether([
             sub_tbl,
             Spacer(1, 2),
@@ -655,10 +664,14 @@ def generate_analysis_pdf(
     if one_off_note:
         sec3_items.append(P(one_off_note, "small"))
     story.append(KeepTogether(sec3_items))
-    if strict_analysis.monthly_cash_flow:
+    m_label_list = [
+        m for m in strict_analysis.monthly_cash_flow
+        if re.match(r"^\d{4}-\d{2}$", m.month or "")
+    ]
+    if m_label_list:
         story.append(KeepTogether([
             P("Monthly credit and debit comparison — Strict period (INR lakh scale)", "body"),
-            _monthly_chart(strict_analysis, doc.width, font_reg, theme=th),
+            _monthly_chart(strict_analysis.model_copy(update={"monthly_cash_flow": m_label_list}), doc.width, font_reg, theme=th),
             P(f"<font color='{cr_hex}'>Credits (INR lakh)</font>  |  <font color='{dr_hex}'>Debits (INR lakh)</font>  |  Period cumulative net = " + _inr_whole(cum_net, True), "small"),
         ]))
 
