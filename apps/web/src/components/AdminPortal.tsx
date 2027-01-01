@@ -91,8 +91,11 @@ export function AdminPortal({
   const [editUserPerms, setEditUserPerms] = useState<string[]>([]);
 
   // MFA state
-  const [mfaSetup, setMfaSetup] = useState<{ secret: string; otpauth_uri: string; demo_current_code: string } | null>(null);
+  const [mfaSetup, setMfaSetup] = useState<{ secret: string; otpauth_uri: string; demo_current_code?: string } | null>(null);
   const [mfaCode, setMfaCode] = useState("");
+  const [showMfaDisableModal, setShowMfaDisableModal] = useState(false);
+  const [mfaDisablePassword, setMfaDisablePassword] = useState("");
+  const [mfaDisableCode, setMfaDisableCode] = useState("");
 
   // Billing filters
   const [ledgerCompanyFilter, setLedgerCompanyFilter] = useState("all");
@@ -481,13 +484,24 @@ export function AdminPortal({
     }
   }
 
-  async function handleMfaDisable() {
+  async function handleMfaDisable(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusy(true);
     try {
-      await api("/local/admin/mfa/disable", { method: "POST" });
+      await api("/local/admin/mfa/disable", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: mfaDisablePassword, code: mfaDisableCode }),
+      });
+      setShowMfaDisableModal(false);
+      setMfaDisablePassword("");
+      setMfaDisableCode("");
       await refreshAll();
       onMessage("MFA disabled.");
     } catch (err) {
       onError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1107,7 +1121,9 @@ export function AdminPortal({
                       <div className="credential-hint" style={{ marginTop: 0 }}>
                         <strong>Authenticator Secret</strong>
                         <code>{mfaSetup.secret}</code>
-                        <small>Current verification code (for local demo): <b>{mfaSetup.demo_current_code}</b></small>
+                        {mfaSetup.demo_current_code && (
+                          <small>Current verification code (local dev only): <b>{mfaSetup.demo_current_code}</b></small>
+                        )}
                       </div>
                       <label className="field-label">
                         Enter 6-digit code from Authenticator
@@ -1117,7 +1133,7 @@ export function AdminPortal({
                     </form>
                   )
                 ) : (
-                  <button className="secondary-button" onClick={() => void handleMfaDisable()}>
+                  <button className="secondary-button" onClick={() => setShowMfaDisableModal(true)}>
                     Reset / Disable MFA
                   </button>
                 )}
@@ -2154,6 +2170,27 @@ export function AdminPortal({
             <div className="button-row" style={{ marginTop: 14 }}>
               <button type="button" className="secondary-button" onClick={() => setArchiveReqTarget(null)}>Cancel</button>
               <button className="primary-button" disabled={busy}>Submit Request</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showMfaDisableModal && (
+        <div className="modal-backdrop" onClick={() => setShowMfaDisableModal(false)}>
+          <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={(e) => void handleMfaDisable(e)}>
+            <h3>Verify Identity to Disable MFA</h3>
+            <p className="muted">Enter your current password and 6-digit authenticator code to reset MFA.</p>
+            <label className="field-label">
+              Current password
+              <PasswordInput value={mfaDisablePassword} onChange={setMfaDisablePassword} placeholder="Enter current password" required autoComplete="current-password" />
+            </label>
+            <label className="field-label">
+              6-digit Authenticator code
+              <input value={mfaDisableCode} onChange={(e) => setMfaDisableCode(e.target.value)} inputMode="numeric" pattern="[0-9]{6}" placeholder="123456" required />
+            </label>
+            <div className="button-row" style={{ marginTop: 14 }}>
+              <button type="button" className="secondary-button" onClick={() => setShowMfaDisableModal(false)}>Cancel</button>
+              <button className="danger-solid-button" disabled={busy}>Disable MFA</button>
             </div>
           </form>
         </div>

@@ -41,6 +41,88 @@ MUTED = colors.HexColor("#66788A")
 GREEN = colors.HexColor("#287A58")
 RED = colors.HexColor("#A8453D")
 
+# Three distinct colour palettes & visual layout treatments (content stays 100% identical)
+REPORT_THEMES: dict[str, dict] = {
+    "executive": {
+        "name": "Executive Brief",
+        "primary": colors.HexColor("#1E3A8A"),      # Royal Indigo
+        "deep": colors.HexColor("#0F172A"),         # Slate 900
+        "accent": colors.HexColor("#2563EB"),       # Electric Blue
+        "pale": colors.HexColor("#F1F5F9"),         # Cool Slate 100
+        "card_bg": colors.HexColor("#F8FAFC"),      # Crisp Ivory Slate
+        "shade_pre": colors.HexColor("#E2E8F0"),
+        "border": colors.HexColor("#CBD5E1"),
+        "ink": colors.HexColor("#1E293B"),
+        "muted": colors.HexColor("#64748B"),
+        "credit_bar": colors.HexColor("#059669"),   # Emerald
+        "debit_bar": colors.HexColor("#E11D48"),    # Rose
+        "risk_low": colors.HexColor("#047857"),
+        "risk_mod": colors.HexColor("#B45309"),
+        "risk_high": colors.HexColor("#BE123C"),
+        "concern_bg": colors.HexColor("#EFF6FF"),
+        "concern_border": colors.HexColor("#93C5FD"),
+        "score_note": colors.HexColor("#E0E7FF"),
+        "header_style": "accent_bar",
+        "grid_inner": False,
+        "tbl_pad_v": 4.2,
+        "tbl_pad_h": 5.5,
+        "margin": 42,
+        "banner_strip": False,
+    },
+    "credit": {
+        "name": "Institutional Credit",
+        "primary": colors.HexColor("#0F3D3E"),      # Deep Forest Teal
+        "deep": colors.HexColor("#0A292A"),
+        "accent": colors.HexColor("#1B6B68"),       # Banking Teal
+        "pale": colors.HexColor("#F6F4EE"),         # Warm Sand
+        "card_bg": colors.HexColor("#FAF8F3"),      # Soft Cream
+        "shade_pre": colors.HexColor("#E8E4D9"),
+        "border": colors.HexColor("#D4CBB8"),       # Warm Gold-Grey
+        "ink": colors.HexColor("#1F2E2E"),
+        "muted": colors.HexColor("#5C6B6A"),
+        "credit_bar": colors.HexColor("#15803D"),   # Banking Green
+        "debit_bar": colors.HexColor("#B45309"),    # Amber-Bronze
+        "risk_low": colors.HexColor("#14532D"),
+        "risk_mod": colors.HexColor("#92400E"),
+        "risk_high": colors.HexColor("#991B1B"),
+        "concern_bg": colors.HexColor("#FEF9EC"),
+        "concern_border": colors.HexColor("#D9B86C"),
+        "score_note": colors.HexColor("#E6F2F1"),
+        "header_style": "solid_band",
+        "grid_inner": False,
+        "tbl_pad_v": 3.8,
+        "tbl_pad_h": 5.0,
+        "margin": 38,
+        "banner_strip": True,
+    },
+    "forensic": {
+        "name": "Forensic Audit",
+        "primary": colors.HexColor("#18181B"),      # Charcoal 900
+        "deep": colors.HexColor("#09090B"),
+        "accent": colors.HexColor("#3F3F46"),       # Steel 700
+        "pale": colors.HexColor("#F4F4F5"),         # Neutral 100
+        "card_bg": colors.HexColor("#FAFAFA"),
+        "shade_pre": colors.HexColor("#E4E4E7"),
+        "border": colors.HexColor("#C4C4CC"),
+        "ink": colors.HexColor("#18181B"),
+        "muted": colors.HexColor("#52525B"),
+        "credit_bar": colors.HexColor("#27272A"),   # Monochrome Dark
+        "debit_bar": colors.HexColor("#71717A"),    # Monochrome Slate
+        "risk_low": colors.HexColor("#166534"),
+        "risk_mod": colors.HexColor("#854D0E"),
+        "risk_high": colors.HexColor("#991B1B"),
+        "concern_bg": colors.HexColor("#F4F4F5"),
+        "concern_border": colors.HexColor("#52525B"),
+        "score_note": colors.HexColor("#E4E4E7"),
+        "header_style": "double_rule",
+        "grid_inner": True,
+        "tbl_pad_v": 2.8,
+        "tbl_pad_h": 4.2,
+        "margin": 32,
+        "banner_strip": False,
+    },
+}
+
 
 def _register_fonts() -> tuple[str, str, str]:
     """Register Unicode TTF fonts + symbol font on Windows/Linux so ✓, –, and INR render crisply."""
@@ -140,46 +222,84 @@ def _mask_account_number(raw_or_masked: str | None) -> str:
     return f"XXXX-XXXX-{tail}"
 
 
-def _header_footer(company: str, font_reg: str, font_bold: str, report_date_str: str):
+def _header_footer(company: str, font_reg: str, font_bold: str, report_date_str: str, theme: dict | None = None):
     width, height = A4
+    th = theme or REPORT_THEMES["executive"]
 
     def draw(canvas, doc):
         canvas.saveState()
-        canvas.setStrokeColor(BORDER)
+        hs = th["header_style"]
+        if hs == "solid_band":
+            canvas.setFillColor(th["primary"])
+            canvas.rect(0, height - 30, width, 30, stroke=0, fill=1)
+            canvas.setFillColor(colors.HexColor("#D9B86C"))
+            canvas.rect(0, height - 32, width, 2, stroke=0, fill=1)
+            canvas.setFont(font_bold, 7.2)
+            canvas.setFillColor(colors.white)
+            canvas.drawString(doc.leftMargin, height - 19, "BANKINTEL  /  CREDIT ASSESSMENT")
+            canvas.setFont(font_reg, 6.8)
+            canvas.setFillColor(th["score_note"])
+            canvas.drawRightString(width - doc.rightMargin, height - 19, f"REPORT DATE: {report_date_str}  |  CONFIDENTIAL  |  RULES v2.2")
+        elif hs == "double_rule":
+            canvas.setStrokeColor(th["primary"])
+            canvas.setLineWidth(1.2)
+            canvas.line(doc.leftMargin, height - 34, width - doc.rightMargin, height - 34)
+            canvas.setLineWidth(0.4)
+            canvas.line(doc.leftMargin, height - 37, width - doc.rightMargin, height - 37)
+            canvas.setFont(font_bold, 7)
+            canvas.setFillColor(th["primary"])
+            canvas.drawString(doc.leftMargin, height - 27, "BANKINTEL  /  FORENSIC AUDIT LEDGER")
+            canvas.setFont(font_reg, 6.8)
+            canvas.setFillColor(th["muted"])
+            canvas.drawRightString(width - doc.rightMargin, height - 27, f"DATE: {report_date_str}  |  STRICT AUDIT  |  RULES v2.2")
+        else:
+            canvas.setFillColor(th["accent"])
+            canvas.rect(doc.leftMargin, height - 39, 34, 2.6, stroke=0, fill=1)
+            canvas.setStrokeColor(th["border"])
+            canvas.setLineWidth(0.6)
+            canvas.line(doc.leftMargin + 38, height - 37.5, width - doc.rightMargin, height - 37.5)
+            canvas.setFont(font_bold, 7.2)
+            canvas.setFillColor(th["primary"])
+            canvas.drawString(doc.leftMargin, height - 29, "BANKINTEL  /  EXECUTIVE FINANCIAL BRIEF")
+            canvas.setFont(font_reg, 7)
+            canvas.setFillColor(th["muted"])
+            canvas.drawRightString(width - doc.rightMargin, height - 29, f"REPORT DATE: {report_date_str}  |  CONFIDENTIAL  |  RULES v2.2")
+
+        canvas.setStrokeColor(th["border"])
         canvas.setLineWidth(0.6)
-        canvas.line(doc.leftMargin, height - 37, width - doc.rightMargin, height - 37)
-        canvas.setFont(font_bold, 7)
-        canvas.setFillColor(NAVY)
-        canvas.drawString(doc.leftMargin, height - 29, "BANKINTEL  /  FINANCIAL ANALYSIS")
-        canvas.setFont(font_reg, 7)
-        canvas.setFillColor(MUTED)
-        canvas.drawRightString(width - doc.rightMargin, height - 29, f"REPORT DATE: {report_date_str}  |  CONFIDENTIAL  |  RULES v2.2")
         canvas.line(doc.leftMargin, 34, width - doc.rightMargin, 34)
+        canvas.setFont(font_reg, 6.8)
+        canvas.setFillColor(th["muted"])
         canvas.drawString(doc.leftMargin, 23, "Prepared from uploaded statement  |  Informational use only")
-        canvas.drawRightString(width - doc.rightMargin, 23, f"{escape(company)}  |  {doc.page}")
+        canvas.drawRightString(width - doc.rightMargin, 23, f"{escape(company)}  |  Page {doc.page}")
         canvas.restoreState()
 
     return draw
 
 
-def _table_style(header_rows: int = 1, extra_cmds: list | None = None) -> TableStyle:
+def _table_style(header_rows: int = 1, extra_cmds: list | None = None, theme: dict | None = None) -> TableStyle:
+    th = theme or REPORT_THEMES["executive"]
     cmds = [
-        ("BACKGROUND", (0, 0), (-1, header_rows - 1), NAVY),
-        ("ROWBACKGROUNDS", (0, header_rows), (-1, -1), [colors.white, PALE]),
-        ("LINEBELOW", (0, header_rows - 1), (-1, header_rows - 1), 0.8, NAVY),
-        ("LINEBELOW", (0, header_rows), (-1, -1), 0.35, BORDER),
+        ("BACKGROUND", (0, 0), (-1, header_rows - 1), th["primary"]),
+        ("ROWBACKGROUNDS", (0, header_rows), (-1, -1), [colors.white, th["pale"]]),
+        ("LINEBELOW", (0, header_rows - 1), (-1, header_rows - 1), 0.9, th["accent"]),
+        ("LINEBELOW", (0, header_rows), (-1, -1), 0.35, th["border"]),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 5),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), th["tbl_pad_h"]),
+        ("RIGHTPADDING", (0, 0), (-1, -1), th["tbl_pad_h"]),
+        ("TOPPADDING", (0, 0), (-1, -1), th["tbl_pad_v"]),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), th["tbl_pad_v"]),
     ]
+    if th.get("grid_inner"):
+        cmds.append(("INNERGRID", (0, 0), (-1, -1), 0.25, th["border"]))
+        cmds.append(("BOX", (0, 0), (-1, -1), 0.5, th["accent"]))
     if extra_cmds:
         cmds.extend(extra_cmds)
     return TableStyle(cmds)
 
 
-def _monthly_chart(analysis: FinancialAnalysisResponse, width: float, font_reg: str) -> Drawing:
+def _monthly_chart(analysis: FinancialAnalysisResponse, width: float, font_reg: str, theme: dict | None = None) -> Drawing:
+    th = theme or REPORT_THEMES["executive"]
     drawing = Drawing(width, 138)
     chart = VerticalBarChart()
     chart.x, chart.y, chart.width, chart.height = 42, 24, width - 57, 98
@@ -221,8 +341,8 @@ def _monthly_chart(analysis: FinancialAnalysisResponse, width: float, font_reg: 
     chart.valueAxis.labelTextFormat = "%.0f"
     chart.valueAxis.valueMax = top
     chart.valueAxis.valueStep = step
-    chart.bars[0].fillColor = GREEN
-    chart.bars[1].fillColor = RED
+    chart.bars[0].fillColor = th["credit_bar"]
+    chart.bars[1].fillColor = th["debit_bar"]
     chart.groupSpacing = 8
     drawing.add(chart)
     return drawing
@@ -246,38 +366,57 @@ def generate_analysis_pdf(
     if report_mode not in mode_titles:
         raise ValueError("Report mode must be executive, credit, or forensic")
 
+    th = REPORT_THEMES[report_mode]
+    cr_hex = th["credit_bar"].hexval()
+    dr_hex = th["debit_bar"].hexval()
     font_reg, font_bold, sym_font = _register_fonts()
-    tick = f"<font name='{sym_font}' color='#287A58'>\u2713</font>" if sym_font != "Helvetica" else f"<font color='{GREEN.hexval()}'><b>Yes</b></font>"
+    tick = f"<font name='{sym_font}' color='{cr_hex}'>\u2713</font>" if sym_font != "Helvetica" else f"<font color='{cr_hex}'><b>Yes</b></font>"
     dash = "\u2013"
+
+    # Bind theme-aware table style helper locally so every table automatically matches the selected layout
+    _base_table_style = _table_style
+    tbl_style = lambda header_rows=1, extra_cmds=None: _base_table_style(header_rows, extra_cmds, theme=th)
 
     out = io.BytesIO()
     doc = SimpleDocTemplate(
         out,
         pagesize=A4,
-        title="BankIntel Financial Analysis Report",
+        title=f"BankIntel {mode_titles[report_mode]}",
         author="BankIntel",
-        leftMargin=40,
-        rightMargin=40,
-        topMargin=52,
+        leftMargin=th["margin"],
+        rightMargin=th["margin"],
+        topMargin=52 if th["header_style"] != "solid_band" else 48,
         bottomMargin=46,
     )
     base = getSampleStyleSheet()
     style = {
-        "eyebrow": ParagraphStyle("BIeyebrow", parent=base["Normal"], fontName=font_bold, fontSize=7.3, leading=9, textColor=BLUE, spaceAfter=4),
-        "title": ParagraphStyle("BItitle", parent=base["Title"], fontName=font_bold, fontSize=20, leading=24, alignment=0, textColor=DEEP, spaceAfter=4),
-        "subtitle": ParagraphStyle("BIsubtitle", parent=base["Normal"], fontName=font_reg, fontSize=8.2, leading=11, textColor=MUTED),
-        "section": ParagraphStyle("BIsection", parent=base["Heading2"], fontName=font_bold, fontSize=11.5, leading=14, textColor=NAVY, spaceBefore=10, spaceAfter=5, keepWithNext=True),
-        "small": ParagraphStyle("BIsmall", parent=base["Normal"], fontName=font_reg, fontSize=7, leading=9.2, textColor=MUTED),
-        "body": ParagraphStyle("BIbody", parent=base["Normal"], fontName=font_reg, fontSize=8, leading=11, textColor=INK),
-        "table": ParagraphStyle("BItable", parent=base["Normal"], fontName=font_reg, fontSize=7, leading=8.7, textColor=INK),
-        "table_small": ParagraphStyle("BItableSmall", parent=base["Normal"], fontName=font_reg, fontSize=6.3, leading=7.6, textColor=INK),
+        "eyebrow": ParagraphStyle("BIeyebrow", parent=base["Normal"], fontName=font_bold, fontSize=7.3, leading=9, textColor=th["accent"], spaceAfter=4),
+        "title": ParagraphStyle("BItitle", parent=base["Title"], fontName=font_bold, fontSize=20 if report_mode != "forensic" else 17, leading=24 if report_mode != "forensic" else 20, alignment=0, textColor=th["deep"], spaceAfter=4),
+        "subtitle": ParagraphStyle("BIsubtitle", parent=base["Normal"], fontName=font_reg, fontSize=8.2, leading=11, textColor=th["muted"]),
+        "section": ParagraphStyle(
+            "BIsection",
+            parent=base["Heading2"],
+            fontName=font_bold,
+            fontSize=11.2 if report_mode != "forensic" else 9.8,
+            leading=13.5,
+            textColor=th["primary"],
+            backColor=th["pale"] if th.get("banner_strip") else None,
+            borderPadding=(3, 6, 3, 6) if th.get("banner_strip") else 0,
+            spaceBefore=10 if report_mode != "forensic" else 7,
+            spaceAfter=5 if report_mode != "forensic" else 3.5,
+            keepWithNext=True,
+        ),
+        "small": ParagraphStyle("BIsmall", parent=base["Normal"], fontName=font_reg, fontSize=7, leading=9.2, textColor=th["muted"]),
+        "body": ParagraphStyle("BIbody", parent=base["Normal"], fontName=font_reg, fontSize=8, leading=11, textColor=th["ink"]),
+        "table": ParagraphStyle("BItable", parent=base["Normal"], fontName=font_reg, fontSize=7 if report_mode != "forensic" else 6.6, leading=8.7 if report_mode != "forensic" else 8.0, textColor=th["ink"]),
+        "table_small": ParagraphStyle("BItableSmall", parent=base["Normal"], fontName=font_reg, fontSize=6.3 if report_mode != "forensic" else 6.0, leading=7.6 if report_mode != "forensic" else 7.1, textColor=th["ink"]),
         "thead": ParagraphStyle("BIthead", parent=base["Normal"], fontName=font_bold, fontSize=6.9, leading=8, textColor=colors.white),
         "thead_small": ParagraphStyle("BItheadSmall", parent=base["Normal"], fontName=font_bold, fontSize=6.1, leading=7, textColor=colors.white),
-        "card_label": ParagraphStyle("BIcardLabel", parent=base["Normal"], fontName=font_bold, fontSize=6.2, leading=7.8, textColor=MUTED),
-        "card_value": ParagraphStyle("BIcardValue", parent=base["Normal"], fontName=font_bold, fontSize=10.5, leading=12.5, textColor=DEEP),
+        "card_label": ParagraphStyle("BIcardLabel", parent=base["Normal"], fontName=font_bold, fontSize=6.2, leading=7.8, textColor=th["muted"]),
+        "card_value": ParagraphStyle("BIcardValue", parent=base["Normal"], fontName=font_bold, fontSize=10.5, leading=12.5, textColor=th["deep"]),
         "score": ParagraphStyle("BIscore", parent=base["Normal"], fontName=font_bold, fontSize=20, leading=22, textColor=colors.white),
         "score_label": ParagraphStyle("BIscoreLabel", parent=base["Normal"], fontName=font_bold, fontSize=8, leading=10, textColor=colors.white),
-        "score_note": ParagraphStyle("BIscoreNote", parent=base["Normal"], fontName=font_reg, fontSize=6.8, leading=8.8, textColor=colors.HexColor("#EAF2FA")),
+        "score_note": ParagraphStyle("BIscoreNote", parent=base["Normal"], fontName=font_reg, fontSize=6.8, leading=8.8, textColor=th["score_note"]),
     }
     P = lambda text, name="table": Paragraph(text, style[name])
 
@@ -326,22 +465,23 @@ def generate_analysis_pdf(
         ("ACCOUNT HOLDER", display_name),
         ("RECONCILIATION", "Balances reconcile (INR 0.00)" if analysis.reconciled else ("Not applicable" if not analysis.balance_reconciliation_available else "Review required")),
     ]
-    meta_cells = [P(f"<font color='#66788A' size='5.8'><b>{escape(label)}</b></font><br/><font color='#243447' size='7.2'>{escape(str(value))}</font>", "body") for label, value in metadata]
+    meta_cells = [P(f"<font color='{th['muted'].hexval()}' size='5.8'><b>{escape(label)}</b></font><br/><font color='{th['ink'].hexval()}' size='7.2'>{escape(str(value))}</font>", "body") for label, value in metadata]
     meta_tbl = Table([meta_cells[:4], meta_cells[4:]], colWidths=[doc.width / 4] * 4)
     meta_tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), PALE),
-        ("BOX", (0, 0), (-1, -1), 0.7, BORDER),
-        ("INNERGRID", (0, 0), (-1, -1), 0.45, BORDER),
+        ("BACKGROUND", (0, 0), (-1, -1), th["card_bg"]),
+        ("BOX", (0, 0), (-1, -1), 0.8, th["border"]),
+        ("LINEABOVE", (0, 0), (-1, 0), 2.0, th["accent"]),
+        ("INNERGRID", (0, 0), (-1, -1), 0.45, th["border"]),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
         ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]))
     story += [meta_tbl, Spacer(1, 5)]
 
-    # Prominent Single Hero Risk Score Banner (matches better rep.pdf layout with dual OD score)
+    # Prominent Single Hero Risk Score Banner (themed per mode)
     score, exact_sum, risk = metrics["risk_score"], metrics["risk_exact_sum"], metrics["risk_label"]
     score_ex, exact_ex, risk_ex = metrics["risk_score_ex_liquidity"], metrics["risk_exact_ex_liquidity"], metrics["risk_label_ex_liquidity"]
-    risk_color = GREEN if risk == "Low" else colors.HexColor("#A56B19") if risk == "Moderate" else RED
+    risk_color = th["risk_low"] if risk == "Low" else th["risk_mod"] if risk == "Moderate" else th["risk_high"]
     is_od = metrics["is_od_account"]
     score_note_txt = (
         f"<b>Top driver:</b> {escape(metrics['top_risk_driver'])}. "
@@ -404,7 +544,10 @@ def generate_analysis_pdf(
                 val_style = ParagraphStyle("BIcardValSm", parent=style["card_value"], fontSize=8.3, leading=10.2)
             cell = Table([[P(escape(label), "card_label")], [Paragraph(escape(value), val_style)]], colWidths=[card_w])
             cell.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, -1), PALE), ("BOX", (0, 0), (-1, -1), 0.65, BORDER),
+                ("BACKGROUND", (0, 0), (-1, -1), th["card_bg"]),
+                ("BOX", (0, 0), (-1, -1), 0.65, th["border"]),
+                ("LINEABOVE", (0, 0), (-1, 0), 1.8 if report_mode == "executive" else 1.0, th["accent"]),
+                ("LINEBEFORE", (0, 0), (0, -1), 2.2 if report_mode == "credit" else 0.65, th["primary"] if report_mode == "credit" else th["border"]),
                 ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
                 ("TOPPADDING", (0, 0), (-1, -1), 3.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
             ]))
@@ -417,11 +560,12 @@ def generate_analysis_pdf(
     if metrics.get("top_concerns"):
         concern_lines = "<br/>".join(f"{idx + 1}. {escape(msg)}" for idx, msg in enumerate(metrics["top_concerns"][:5]))
         concerns_tbl = Table([[
-            P(f"<font color='#173B63' size='6.4'><b>TOP {len(metrics['top_concerns'][:5])} KEY CREDIT OBSERVATIONS &amp; CONCERNS</b></font><br/>{concern_lines}", "table_small"),
+            P(f"<font color='{th['primary'].hexval()}' size='6.4'><b>TOP {len(metrics['top_concerns'][:5])} KEY CREDIT OBSERVATIONS &amp; CONCERNS</b></font><br/>{concern_lines}", "table_small"),
         ]], colWidths=[doc.width], hAlign="LEFT")
         concerns_tbl.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FBF7F0")),
-            ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#E2C799")),
+            ("BACKGROUND", (0, 0), (-1, -1), th["concern_bg"]),
+            ("BOX", (0, 0), (-1, -1), 0.7, th["concern_border"]),
+            ("LINEBEFORE", (0, 0), (0, -1), 2.6, th["accent"]),
             ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
             ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ]))
@@ -435,7 +579,7 @@ def generate_analysis_pdf(
             [P("Printed Statement Total"), P("Full Extracted Ledger", "table_small"), P(f"{len(transactions):,}"), P(_inr(analysis.total_credits_paise)), P(_inr(analysis.total_debits_paise)), P(_inr(analysis.closing_balance_paise))],
         ]
         sub_tbl = Table(sub_rows, colWidths=[116, 128, 34, 78, 78, doc.width - 434], repeatRows=1, hAlign="LEFT")
-        sub_tbl.setStyle(_table_style())
+        sub_tbl.setStyle(tbl_style())
         sub_desc = "; ".join(f"{escape(t.description_raw or t.description_masked)} ({_inr(t.debit_paise or t.credit_paise)}, posted {_date_label(t.txn_date)})" for t in subsequent_txns)
         story.append(KeepTogether([
             sub_tbl,
@@ -465,7 +609,7 @@ def generate_analysis_pdf(
             P(stress, "table_small"),
         ])
     md_tbl = Table(monthly_detail, colWidths=[64, 90, 90, 90, 90, doc.width - 424], repeatRows=1, hAlign="LEFT")
-    md_tbl.setStyle(_table_style(extra_cmds=[("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5)]))
+    md_tbl.setStyle(tbl_style(extra_cmds=[("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5)]))
     story.append(KeepTogether([
         P("Section 2  |  Month-wise credit and debit analysis (Strict reporting period)", "section"),
         md_tbl,
@@ -482,7 +626,7 @@ def generate_analysis_pdf(
         cum_net += month.net_paise
         cov = (month.credits_paise / month.debits_paise * 100) if month.debits_paise else 100.0
         direction = "Surplus" if month.net_paise >= 0 else "Deficit"
-        col = GREEN.hexval() if month.net_paise >= 0 else RED.hexval()
+        col = cr_hex if month.net_paise >= 0 else dr_hex
         cash_rows.append([
             P(escape(_month_label(month.month)), "table_small"),
             P(f"<font color='{col}'>{_inr_whole(month.net_paise)}</font>", "table_small"),
@@ -491,7 +635,7 @@ def generate_analysis_pdf(
             P(f"{cov:.1f}%", "table_small"),
         ])
     cash_tbl = Table(cash_rows, colWidths=[72, 110, 82, 125, doc.width - 389], repeatRows=1, hAlign="LEFT")
-    cash_tbl.setStyle(_table_style())
+    cash_tbl.setStyle(tbl_style())
     one_off_note = None
     biggest_one_off: tuple[str, int, str, str, int] | None = None
     for m_obj in strict_analysis.monthly_cash_flow:
@@ -514,8 +658,8 @@ def generate_analysis_pdf(
     if strict_analysis.monthly_cash_flow:
         story.append(KeepTogether([
             P("Monthly credit and debit comparison — Strict period (INR lakh scale)", "body"),
-            _monthly_chart(strict_analysis, doc.width, font_reg),
-            P("<font color='#287A58'>Credits (INR lakh)</font>  |  <font color='#A8453D'>Debits (INR lakh)</font>  |  Period cumulative net = " + _inr_whole(cum_net, True), "small"),
+            _monthly_chart(strict_analysis, doc.width, font_reg, theme=th),
+            P(f"<font color='{cr_hex}'>Credits (INR lakh)</font>  |  <font color='{dr_hex}'>Debits (INR lakh)</font>  |  Period cumulative net = " + _inr_whole(cum_net, True), "small"),
         ]))
 
     # =========================================================================
@@ -556,7 +700,7 @@ def generate_analysis_pdf(
     for name, values in sorted(channel_stats.items(), key=lambda x: x[1][1] + x[1][3], reverse=True):
         ch_rows.append([P(escape(name)), P(str(values[0])), P(_inr_whole(values[1])), P(str(values[2])), P(_inr_whole(values[3]))])
     ch_tbl = Table(ch_rows, colWidths=[doc.width - 300, 55, 95, 55, 95], repeatRows=1, hAlign="LEFT")
-    ch_tbl.setStyle(_table_style())
+    ch_tbl.setStyle(tbl_style())
     story.append(KeepTogether([ch_tbl, P("Ties to Section 1 strict totals: diff 0.", "small"), Spacer(1, 5)]))
 
     # Four Digital Channel Lines
@@ -571,7 +715,7 @@ def generate_analysis_pdf(
         [P("Net-banking outward (NEFT / IMPS / RTGS)"), P(f"{nb_out_cnt:,} outward debit(s) totalling {_inr_whole(nb_out_val, True)} (main outward route)")],
     ]
     dig_tbl = Table(digital_lines, colWidths=[175, doc.width - 175], hAlign="LEFT")
-    dig_tbl.setStyle(_table_style())
+    dig_tbl.setStyle(tbl_style())
     story.extend([dig_tbl, Spacer(1, 5)])
 
     # Purpose Breakdown Table (KeepTogether with footnote)
@@ -580,7 +724,7 @@ def generate_analysis_pdf(
         dr_p, cr_p, dr_c, cr_c, _ = vals
         p_rows.append([P(escape(pname)), P(str(dr_c)), P(_inr_whole(dr_p)), P(str(cr_c)), P(_inr_whole(cr_p)), P(f"{dr_p / max(1, strict_analysis.total_debits_paise):.1%}")])
     p_tbl = Table(p_rows, colWidths=[doc.width - 310, 42, 82, 42, 82, 62], repeatRows=1, hAlign="LEFT")
-    p_tbl.setStyle(_table_style())
+    p_tbl.setStyle(tbl_style())
     story.append(KeepTogether([
         p_tbl,
         P("Purpose totals tie cleanly to Section 1 strict debits &amp; credits (diff 0). Return fees and verification tokens are separated from Fixed EMIs so Sections 4, 5, 7 &amp; 15 reconcile identically.", "small"),
@@ -592,7 +736,7 @@ def generate_analysis_pdf(
     for sname, svals in sorted(metrics["source_of_funds"].items(), key=lambda x: x[1][1], reverse=True):
         sof_rows.append([P(escape(sname)), P(str(svals[0])), P(_inr_whole(svals[1])), P(f"{svals[1] / max(1, strict_analysis.total_credits_paise):.1%}")])
     sof_tbl = Table(sof_rows, colWidths=[doc.width - 240, 60, 100, 80], repeatRows=1, hAlign="LEFT")
-    sof_tbl.setStyle(_table_style())
+    sof_tbl.setStyle(tbl_style())
     # Build dynamic lender-credit summary strictly from THIS statement's actual rows (never hardcoded cross-company text!)
     nbfc_credit_by_lender: dict[str, int] = defaultdict(int)
     for t in strict_txns:
@@ -616,7 +760,7 @@ def generate_analysis_pdf(
             udr_rows.append([P(f"All other unattributed operating/IMPS rows ({len(metrics['unattributed_debit_breakdown']) - 10} groups)", "table_small"), P(str(rest_cnt), "table_small"), P(_inr_whole(rest_val), "table_small"), P(f"{rest_val / max(1, strict_analysis.total_debits_paise):.1%}", "table_small")])
         udr_rows.append([P("<b>Total unattributed outflows (Page 1 headline share)</b>", "table_small"), P(str(sum(v[0] for _, v in metrics["unattributed_debit_breakdown"])), "table_small"), P(f"<b>{_inr_whole(metrics['unattributed_debit_paise'])}</b>", "table_small"), P(f"<b>{metrics['unattributed_debit_share']:.1%}</b>", "table_small")])
         udr_tbl = Table(udr_rows, colWidths=[doc.width - 210, 48, 86, 76], repeatRows=1, hAlign="LEFT")
-        udr_tbl.setStyle(_table_style())
+        udr_tbl.setStyle(tbl_style())
         story.append(KeepTogether([udr_tbl, P("Itemizes Page 1 unattributed debit share (masked IMPS handles & operating/unclassified debits).", "small"), Spacer(1, 4)]))
 
     # =========================================================================
@@ -640,7 +784,7 @@ def generate_analysis_pdf(
         ldata.append([P("<b>Subtotal — Facility-Account Debits (lender not shown)</b>", "table_small"), P("Facility Debit", "table_small"), P(str(facility_row_cnt), "table_small"), P(f"<b>{_inr_whole(metrics['facility_debit_paise'])}</b>", "table_small"), P("Irregular sweeps counted in total repayments", "table_small")])
     ldata.append([P("<b>Unified Repayment Outflow (Fixed + Facility)</b>", "table_small"), P("Combined", "table_small"), P(str(fixed_row_cnt + facility_row_cnt), "table_small"), P(f"<b>{_inr_whole(metrics['fixed_emi_paise'] + metrics['facility_debit_paise'])}</b>", "table_small"), P("Same classification across Sections 1, 4, 5, 7 & 15", "table_small")])
     lt = Table(ldata, colWidths=[150, 82, 28, 72, doc.width - 332], repeatRows=1, hAlign="LEFT")
-    lt.setStyle(_table_style())
+    lt.setStyle(tbl_style())
     story.append(lt)
 
     # =========================================================================
@@ -659,7 +803,7 @@ def generate_analysis_pdf(
                 P(escape(ex["gap_note"]), "table_small"),
             ])
         exp_tbl = Table(exp_rows, colWidths=[118, 66, 68, 66, 64, doc.width - 382], repeatRows=1, hAlign="LEFT")
-        exp_tbl.setStyle(_table_style())
+        exp_tbl.setStyle(tbl_style())
         story.append(exp_tbl)
     else:
         story.append(P("No recurring non-bank 'Loan'-tagged counterparty exposures detected.", "body"))
@@ -702,16 +846,16 @@ def generate_analysis_pdf(
                         sym_txt = tick
                         dt_txt = _fmt_multi_dates(hits)
                     else:
-                        sym_txt = f"<font color='{MUTED.hexval()}'>{dash}</font>"
+                        sym_txt = f"<font color='{th["muted"].hexval()}'>{dash}</font>"
                         dt_txt = ""
                         if mk < first_obs_ym:
-                            extra_cmds.append(("BACKGROUND", (c_sym_idx, r_i), (c_sym_idx + 1, r_i), SHADE_PRE))
+                            extra_cmds.append(("BACKGROUND", (c_sym_idx, r_i), (c_sym_idx + 1, r_i), th["shade_pre"]))
                     row.extend([P(sym_txt, "table_small"), P(escape(dt_txt), "table_small")])
                 tracker.append(row)
             n_mc = len(months_chunk)
             c_widths = [126] + [23, (doc.width - 126 - n_mc * 23) / max(1, n_mc)] * n_mc
             loan_tbl = Table(tracker, colWidths=c_widths, repeatRows=1, hAlign="LEFT")
-            loan_tbl.setStyle(_table_style(extra_cmds=extra_cmds))
+            loan_tbl.setStyle(tbl_style(extra_cmds=extra_cmds))
             story.extend([loan_tbl, Spacer(1, 4)])
         has_icici_due = any("ICICI" in k.upper() for k in tracker_groups)
         due_note = (
@@ -759,7 +903,7 @@ def generate_analysis_pdf(
         [P("Outward clearing / cheque debits (debit)"), P(str(len(chq_out))), P(_inr_whole(sum(t.debit_paise for t in chq_out))), P(chq_out_detail, "table_small")],
     ]
     chq_sum_tbl = Table(chq_sum_rows, colWidths=[150, 42, 82, doc.width - 274], repeatRows=1, hAlign="LEFT")
-    chq_sum_tbl.setStyle(_table_style())
+    chq_sum_tbl.setStyle(tbl_style())
     story.extend([chq_sum_tbl, Spacer(1, 5)])
 
     ret_rec = metrics["returns_reconciliation"]
@@ -775,7 +919,7 @@ def generate_analysis_pdf(
     else:
         ret_own_rows.append([P("Own cheque / mandate bounces", "table_small"), P("0", "table_small"), P("0", "table_small"), P("None evidenced in statement", "table_small")])
     ret_own_tbl = Table(ret_own_rows, colWidths=[165, 38, 68, doc.width - 271], repeatRows=1, hAlign="LEFT")
-    ret_own_tbl.setStyle(_table_style())
+    ret_own_tbl.setStyle(tbl_style())
     story.extend([ret_own_tbl, Spacer(1, 4)])
 
     if neft_rets:
@@ -783,7 +927,7 @@ def generate_analysis_pdf(
         for ev in neft_rets:
             neft_rows.append([P(escape(ev["narration"][:48]), "table_small"), P(_date_label(ev["date"]), "table_small"), P(_inr_whole(ev["credit_p"]), "table_small"), P(escape(ev["match"]), "table_small")])
         neft_tbl = Table(neft_rows, colWidths=[175, 58, 62, doc.width - 295], repeatRows=1, hAlign="LEFT")
-        neft_tbl.setStyle(_table_style())
+        neft_tbl.setStyle(tbl_style())
         story.extend([neft_tbl, Spacer(1, 3)])
     other_rev_sum = ", ".join(f"{ev['type']} ({_inr_whole(ev['credit_p'] or ev['debit_p'], True)})" for ev in other_rev[:4])
     story.append(P(
@@ -806,7 +950,7 @@ def generate_analysis_pdf(
             ctype = classify_counterparty_type(cname, display_name)
             ctbl_rows.append([P(escape(cname), "table_small"), P(ctype, "table_small"), P(str(vcount), "table_small"), P(str(vals[0]), "table_small"), P(_inr_whole(vals[1]), "table_small"), P(f"{vals[1] / max(1, tot_p):.1%}", "table_small")])
         ctbl = Table(ctbl_rows, colWidths=[doc.width - 252, 46, 30, 36, 80, 60], repeatRows=1, hAlign="LEFT")
-        ctbl.setStyle(_table_style())
+        ctbl.setStyle(tbl_style())
         story.append(KeepTogether([P(heading, "body"), ctbl, Spacer(1, 5)]))
 
     # Separate Masked IMPS Outflows & Non-Trade Groups table
@@ -825,7 +969,7 @@ def generate_analysis_pdf(
             for mname, mvals in metrics["masked_imps_outflows"][:12]:
                 imps_rows.append([P(escape(mname), "table_small"), P("Masked IMPS", "table_small"), P(str(mvals[0]), "table_small"), P(_inr_whole(mvals[1]), "table_small"), P(f"{mvals[1] / max(1, strict_analysis.total_debits_paise):.1%}", "table_small")])
             imps_tbl = Table(imps_rows, colWidths=[doc.width - 220, 66, 38, 70, 46], repeatRows=1, hAlign="LEFT")
-            imps_tbl.setStyle(_table_style())
+            imps_tbl.setStyle(tbl_style())
             story.append(KeepTogether([P("Masked IMPS Outflows (Excluded from Trade Top 15)", "body"), imps_tbl, Spacer(1, 5)]))
         non_imps_rows = [row for row in non_trade_summary if row[1] != "Masked IMPS"]
         if non_imps_rows:
@@ -833,7 +977,7 @@ def generate_analysis_pdf(
             for nt_name, nt_type, nt_cnt, nt_amt, nt_den in non_imps_rows[:12]:
                 nt_rows.append([P(escape(nt_name), "table_small"), P(nt_type, "table_small"), P(str(nt_cnt), "table_small"), P(_inr_whole(nt_amt), "table_small"), P(f"{nt_amt / max(1, nt_den):.1%}", "table_small")])
             nt_tbl = Table(nt_rows, colWidths=[doc.width - 220, 66, 38, 70, 46], repeatRows=1, hAlign="LEFT")
-            nt_tbl.setStyle(_table_style())
+            nt_tbl.setStyle(tbl_style())
             story.append(KeepTogether([P("Major Non-Trade Groups (Cash, Own Account, Utility, Lenders & Bank Interest)", "body"), nt_tbl, Spacer(1, 5)]))
 
     # =========================================================================
@@ -847,7 +991,7 @@ def generate_analysis_pdf(
         [P("Same-day two-way counterparty flows"), P(str(metrics["same_day_two_way_count"])), P("-"), P(f"{metrics['same_day_two_way_count']} same-day in/out pair(s) itemized below; entity ledger needed")],
     ]
     pat_tbl = Table(pat_rows, colWidths=[165, 55, 55, doc.width - 275], repeatRows=1, hAlign="LEFT")
-    pat_tbl.setStyle(_table_style())
+    pat_tbl.setStyle(tbl_style())
     story.extend([pat_tbl, Spacer(1, 4)])
 
     # Item 9: Itemize the high-value postings
@@ -868,7 +1012,7 @@ def generate_analysis_pdf(
                 P(escape(t.category or ""), "table_small"),
             ])
         hv_tbl = Table(hv_rows, colWidths=[56, 36, 72, doc.width - 246, 82], repeatRows=1, hAlign="LEFT")
-        hv_tbl.setStyle(_table_style())
+        hv_tbl.setStyle(tbl_style())
         story.append(KeepTogether([P(f"High-value postings >= INR 10,00,000 ({len(combined_hv)} rows)", "body"), hv_tbl, Spacer(1, 4)]))
 
     # Item 9: Itemize same-day two-way counterparty flows
@@ -877,7 +1021,7 @@ def generate_analysis_pdf(
         for sdt, sparty, scr_p, sdr_p in metrics["same_day_two_way_pairs"][:10]:
             sd_rows.append([P(_date_label(sdt), "table_small"), P(escape(sparty), "table_small"), P(_inr_whole(scr_p), "table_small"), P(_inr_whole(sdr_p), "table_small")])
         sd_tbl = Table(sd_rows, colWidths=[64, doc.width - 224, 80, 80], repeatRows=1, hAlign="LEFT")
-        sd_tbl.setStyle(_table_style())
+        sd_tbl.setStyle(tbl_style())
         story.append(KeepTogether([P(f"Same-day two-way counterparty flows ({metrics['same_day_two_way_count']} pairs)", "body"), sd_tbl, Spacer(1, 4)]))
 
     # Round-amount high-concentration receipt flags (generic pattern detector, e.g. Pixstone-style)
@@ -893,7 +1037,7 @@ def generate_analysis_pdf(
                 P("Obtain invoices", "table_small"),
             ])
         rf_tbl = Table(rf_rows, colWidths=[148, 30, 82, 108, 52, doc.width - 420], repeatRows=1, hAlign="LEFT")
-        rf_tbl.setStyle(_table_style())
+        rf_tbl.setStyle(tbl_style())
         story.append(KeepTogether([
             P("Round-amount receipt concentration flags (>= INR 15L total & >= 50% round or >= 3 round credits >= INR 1L)", "body"),
             rf_tbl,
@@ -918,7 +1062,7 @@ def generate_analysis_pdf(
         sum_txt = " + ".join(f"{b} ({_inr_whole(v, True)})" for b, v in bucket_sums.items())
         tot_lu = sum(e["txn"].credit_paise for e in metrics["large_unexplained_entries"])
         lu_tbl = Table(lu_rows, colWidths=[56, 68, 128, doc.width - 252], repeatRows=1, hAlign="LEFT")
-        lu_tbl.setStyle(_table_style())
+        lu_tbl.setStyle(tbl_style())
         story.append(KeepTogether([
             P(f"Large credits with no stated trade purpose ({len(sorted_lu)} rows, {_inr_whole(tot_lu, True)})", "body"),
             lu_tbl,
@@ -956,7 +1100,7 @@ def generate_analysis_pdf(
         [P("Bank-levied GST on fees (Info flag only)"), P(f"Flagged ({len(fee_gst_rows)} postings)" if fee_gst_rows else "None"), P(f"{_inr(sum(t.debit_paise for t in fee_gst_rows))} debited on CGTMSE/NeSL/FX fees (excluded from compliance score)" if fee_gst_rows else "None")],
     ]
     tax_tbl = Table(tax_tbl_rows, colWidths=[165, 115, doc.width - 280], repeatRows=1, hAlign="LEFT")
-    tax_tbl.setStyle(_table_style())
+    tax_tbl.setStyle(tbl_style())
     story.append(KeepTogether([tax_tbl, P("Only direct GST/TDS/Income-Tax/Customs portal payments affect the Compliance risk dimension; bank-levied GST on fees is flagged separately.", "small")]))
 
     # =========================================================================
@@ -968,7 +1112,7 @@ def generate_analysis_pdf(
         [P(f"{escape(bank_metadata.bank_name if bank_metadata and bank_metadata.bank_name else 'Bank Account')} ({escape(masked_acct)})", "table_small"), P(period, "table_small"), P(_inr_whole(strict_analysis.total_credits_paise), "table_small"), P(_inr_whole(strict_analysis.total_debits_paise), "table_small"), P(_inr_whole(strict_analysis.closing_balance_paise), "table_small"), P("Single account (no cross-account consolidation required)", "table_small")],
     ]
     bw_tbl = Table(bw_rows, colWidths=[115, 92, 70, 70, 74, doc.width - 421], repeatRows=1, hAlign="LEFT")
-    bw_tbl.setStyle(_table_style())
+    bw_tbl.setStyle(tbl_style())
     story.append(bw_tbl)
 
     # =========================================================================
@@ -988,7 +1132,7 @@ def generate_analysis_pdf(
             P(_inr_whole(max(vals)) if vals else "-", "table_small"),
         ])
     bal_tbl = Table(bal_rows, colWidths=[72, 54, (doc.width - 126) / 3, (doc.width - 126) / 3, (doc.width - 126) / 3], repeatRows=1, hAlign="LEFT")
-    bal_tbl.setStyle(_table_style())
+    bal_tbl.setStyle(tbl_style())
     story.append(KeepTogether([
         bal_tbl,
         P(f"Calendar grid: {metrics['day_count']} days ({escape(period)}; {metrics['active_days']} active transaction days). Average EOD {_inr(metrics['average_daily_balance_paise'])}; Intraday peak draw {_inr(metrics['lowest_balance_paise'])}; Intraday best {_inr(metrics['peak_balance_paise'])}. OD Limit / Headroom: Sanctioned limit not disclosed in statement.", "small"),
@@ -1032,7 +1176,7 @@ def generate_analysis_pdf(
         if matched:
             paid_months = {t.txn_date[:7] for t in matched if t.txn_date}
             m_strip = " ".join(
-                (f"{date.fromisoformat(mk + '-01').strftime('%b')[:1]}{tick}" if mk in paid_months else f"<font color='{MUTED.hexval()}'>{date.fromisoformat(mk + '-01').strftime('%b')[:1]}{dash}</font>")
+                (f"{date.fromisoformat(mk + '-01').strftime('%b')[:1]}{tick}" if mk in paid_months else f"<font color='{th["muted"].hexval()}'>{date.fromisoformat(mk + '-01').strftime('%b')[:1]}{dash}</font>")
                 for mk in all_period_months
             )
             amt_s = _inr_whole(sum(t.debit_paise for t in matched), True)
@@ -1052,7 +1196,7 @@ def generate_analysis_pdf(
         else:
             pay_rows.append([P(escape(label), "table_small"), P("Not shown", "table_small"), P(f"0 / {len(all_period_months)}", "table_small"), P("-", "table_small"), P("Not evidenced in statement", "table_small")])
     pay_tbl = Table(pay_rows, colWidths=[116, 72, 48, doc.width - 322, 86], repeatRows=1, hAlign="LEFT")
-    pay_tbl.setStyle(_table_style())
+    pay_tbl.setStyle(tbl_style())
     fixed_emi_cnt = metrics.get("purpose_rows", {}).get("Fixed Loan EMIs (NACH/TIIC)", (0, 0, 0, 0, 0))[2]
     story.append(KeepTogether([
         pay_tbl,
@@ -1072,7 +1216,7 @@ def generate_analysis_pdf(
     for cname, cstat, cev in metrics["pre_release_checks"]:
         chk_rows.append([P(escape(cname)), P(escape(cstat)), P(escape(cev))])
     chk_tbl = Table(chk_rows, colWidths=[185, 52, doc.width - 237], repeatRows=1, hAlign="LEFT")
-    chk_tbl.setStyle(_table_style())
+    chk_tbl.setStyle(tbl_style())
     story.extend([chk_tbl, Spacer(1, 5)])
 
     risk_table = [[P(t, "thead_small") for t in ("Risk dimension", "Wt", "Score", "Pts", "Formula, Strict-Period Inputs & Qualification")]]
@@ -1081,7 +1225,7 @@ def generate_analysis_pdf(
         detail_txt = f"<b>Formula:</b> {escape(formula)}<br/><b>Inputs:</b> {escape(inputs_str)}<br/><b>Note:</b> {escape(qual_str)}"
         risk_table.append([P(escape(label), "table_small"), P(f"{weight}%", "table_small"), P(str(value), "table_small"), P(f"{pts:.2f}", "table_small"), P(detail_txt, "table_small")])
     risk_tbl = Table(risk_table, colWidths=[72, 26, 30, 32, doc.width - 160], repeatRows=1, hAlign="LEFT")
-    risk_tbl.setStyle(_table_style())
+    risk_tbl.setStyle(tbl_style())
     story.append(KeepTogether([
         risk_tbl,
         P(f"Risk bands: 0–29 Low | 30–59 Moderate | 60–100 Elevated. Full score: {exact_sum:.2f} -> {score}/100 ({risk}); Ex-Liquidity 5-part score: {exact_ex:.2f} -> {score_ex}/100 ({risk_ex}). Arithmetic continuity passed ({len(transactions):,} rows, delta {_inr(analysis.discrepancy_paise) if analysis.balance_reconciliation_available else 'N/A'}), distinct from {metrics['data_confidence']}% parser confidence.", "small"),
@@ -1103,5 +1247,5 @@ def generate_analysis_pdf(
         Spacer(1, 3),
         P("This report presents deterministic calculations verified against the canonical ledger. Obtain sanctioned OD limits, loan schedules, and statutory filings prior to credit decisions.", "small"),
     ]
-    doc.build(story, onFirstPage=_header_footer(display_name, font_reg, font_bold, report_date_str), onLaterPages=_header_footer(display_name, font_reg, font_bold, report_date_str))
+    doc.build(story, onFirstPage=_header_footer(display_name, font_reg, font_bold, report_date_str, theme=th), onLaterPages=_header_footer(display_name, font_reg, font_bold, report_date_str, theme=th))
     return out.getvalue()

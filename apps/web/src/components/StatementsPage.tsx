@@ -73,6 +73,7 @@ export function StatementsPage(props: StatementsPageProps) {
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string>("");
   const [pdfPreviewLoading, setPdfPreviewLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfBlobCacheRef = useRef<Map<string, string>>(new Map());
 
   const reportUrl =
     selected && selected.analysis
@@ -81,17 +82,30 @@ export function StatementsPage(props: StatementsPageProps) {
         : `/local/statements/${selected.id}/report?format=pdf&mode=${reportMode}`
       : "";
 
-  // Load authenticated PDF report blob for the right-hand split pane ONLY after analysis completes
+  // Revoke cached blob URLs when leaving the active statement/analysis or unmounting
+  useEffect(() => {
+    const cache = pdfBlobCacheRef.current;
+    return () => {
+      for (const url of cache.values()) {
+        URL.revokeObjectURL(url);
+      }
+      cache.clear();
+    };
+  }, [selected?.id, selected?.analysis_id]);
+
+  // Load & cache authenticated PDF report blob per mode so switching modes is instant (0 ms)
   useEffect(() => {
     if (!reportUrl) {
-      setPdfPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return "";
-      });
+      setPdfPreviewUrl("");
+      return;
+    }
+    const cached = pdfBlobCacheRef.current.get(reportUrl);
+    if (cached) {
+      setPdfPreviewUrl(cached);
+      setPdfPreviewLoading(false);
       return;
     }
     let cancelled = false;
-    let activeUrl = "";
     setPdfPreviewLoading(true);
     api(reportUrl)
       .then((res) => {
@@ -100,11 +114,9 @@ export function StatementsPage(props: StatementsPageProps) {
       })
       .then((blob) => {
         if (cancelled) return;
-        activeUrl = URL.createObjectURL(blob);
-        setPdfPreviewUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return activeUrl;
-        });
+        const url = URL.createObjectURL(blob);
+        pdfBlobCacheRef.current.set(reportUrl, url);
+        setPdfPreviewUrl(url);
       })
       .catch(() => {
         if (!cancelled) setPdfPreviewUrl("");
@@ -114,7 +126,6 @@ export function StatementsPage(props: StatementsPageProps) {
       });
     return () => {
       cancelled = true;
-      if (activeUrl) URL.revokeObjectURL(activeUrl);
     };
   }, [api, reportUrl]);
 

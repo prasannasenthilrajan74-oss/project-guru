@@ -13,9 +13,10 @@ import secrets
 import shutil
 import sqlite3
 import struct
+import threading
 import time
 import uuid
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -69,9 +70,52 @@ DEFAULT_BILLING_MODE = os.getenv("DEFAULT_BILLING_MODE", "annual_subscription")
 DEFAULT_ANNUAL_PRICE_PAISE = int(os.getenv("DEFAULT_ANNUAL_PRICE_PAISE", "15000000"))
 DEFAULT_OPERATION_PRICE_PAISE = int(os.getenv("DEFAULT_OPERATION_PRICE_PAISE", "0"))
 
-# In-memory sliding-window rate limiting & failed login tracker
+# In-memory sliding-window rate limiting, failed login tracker & bounded PDF cache
+_STATE_LOCK = threading.Lock()
 _RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
 _FAILED_LOGINS: dict[str, list[float]] = defaultdict(list)
+_PDF_CACHE: OrderedDict[tuple[str, str, str, str], bytes] = OrderedDict()
+_PDF_CACHE_MAX = 24
+
+
+def _pdf_cache_get(key: tuple[str, str, str, str]) -> bytes | None:
+    with _STATE_LOCK:
+        val = _PDF_CACHE.get(key)
+        if val is not None:
+            _PDF_CACHE.move_to_end(key)
+        return val
+
+
+def _pdf_cache_put(key: tuple[str, str, str, str], data: bytes) -> None:
+    with _STATE_LOCK:
+        _PDF_CACHE[key] = data
+        _PDF_CACHE.move_to_end(key)
+        while len(_PDF_CACHE) > _PDF_CACHE_MAX:
+            _PDF_CACHE.popitem(last=False)
+
+
+def _pdf_cache_invalidate(resource_id: str) -> None:
+    with _STATE_LOCK:
+        stale = [k for k in _PDF_CACHE if k[1] == resource_id]
+        for k in stale:
+            del _PDF_CACHE[k]
+
+
+def _extract_summary_cols(payload: dict) -> dict[str, Any]:
+    ext = payload.get("extraction") or {}
+    meta = ext.get("bank_metadata") or {}
+    txns = payload.get("transactions") if payload.get("transactions") is not None else (ext.get("transactions") or [])
+    return {
+        "ocr_engine": str(ext.get("ocr_engine") or "unknown")[:64],
+        "needs_review_count": int(ext.get("needs_review_count") or 0),
+        "is_analyzed": 1 if payload.get("analysis") else 0,
+        "bank_name": (meta.get("bank_name") or None),
+        "bank_profile_id": (ext.get("bank_profile_id") or None),
+        "account_number_masked": (meta.get("account_number_masked") or None),
+        "statement_period": (meta.get("statement_period") or None),
+        "txn_count": len(txns),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def _connect():
@@ -120,11 +164,20 @@ def _verify_totp(secret_b32: str, code: str) -> bool:
 
 def _rate_limit(bucket: str, limit: int, window_seconds: int = 60) -> None:
     now = time.time()
-    recent = [t for t in _RATE_BUCKETS[bucket] if now - t < window_seconds]
-    if len(recent) >= limit:
-        raise HTTPException(429, "Too many requests; please wait briefly before retrying")
-    recent.append(now)
-    _RATE_BUCKETS[bucket] = recent
+    with _STATE_LOCK:
+        recent = [t for t in _RATE_BUCKETS[bucket] if now - t < window_seconds]
+        if len(recent) >= limit:
+            raise HTTPException(429, "Too many requests; please wait briefly before retrying")
+        recent.append(now)
+        _RATE_BUCKETS[bucket] = recent
+        if len(_RATE_BUCKETS) > 5000:
+            stale = [k for k, v in _RATE_BUCKETS.items() if not v or now - v[-1] > 600]
+            for k in stale:
+                del _RATE_BUCKETS[k]
+        if len(_FAILED_LOGINS) > 5000:
+            stale_f = [k for k, v in _FAILED_LOGINS.items() if not v or now - v[-1] > 600]
+            for k in stale_f:
+                del _FAILED_LOGINS[k]
 
 
 def _ensure_columns(db: sqlite3.Connection, table: str, columns: list[tuple[str, str]]) -> None:
@@ -260,6 +313,15 @@ def initialize_local_gateway() -> None:
                 ("deleted_by", "TEXT"),
                 ("tokens_used", "INTEGER NOT NULL DEFAULT 0"),
                 ("estimated_cost_inr", "REAL NOT NULL DEFAULT 0"),
+                ("ocr_engine", "TEXT"),
+                ("needs_review_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("is_analyzed", "INTEGER NOT NULL DEFAULT 0"),
+                ("bank_name", "TEXT"),
+                ("bank_profile_id", "TEXT"),
+                ("account_number_masked", "TEXT"),
+                ("statement_period", "TEXT"),
+                ("txn_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("updated_at", "TEXT"),
             ],
         )
         _ensure_columns(
@@ -412,6 +474,41 @@ def initialize_local_gateway() -> None:
                 )
                 prev_hash = entry_hash
 
+        # Backfill non-sensitive summary columns once so admin endpoints never need to decrypt all blobs
+        for r in db.execute("SELECT id, payload FROM local_statements WHERE ocr_engine IS NULL").fetchall():
+            try:
+                p = decrypt_json_blob(r["payload"], aad=f"stmt:{r['id']}")
+            except Exception:
+                continue
+            sc = _extract_summary_cols(p)
+            db.execute(
+                "UPDATE local_statements SET ocr_engine=?, needs_review_count=?, is_analyzed=?, bank_name=?, "
+                "bank_profile_id=?, account_number_masked=?, statement_period=?, txn_count=?, updated_at=? WHERE id=?",
+                (
+                    sc["ocr_engine"], sc["needs_review_count"], sc["is_analyzed"], sc["bank_name"],
+                    sc["bank_profile_id"], sc["account_number_masked"], sc["statement_period"],
+                    sc["txn_count"], sc["updated_at"], r["id"],
+                ),
+            )
+
+        # Performance indexes for hot lookup paths (SQLite & PostgreSQL compatible)
+        for idx_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_stmts_company_state_created ON local_statements (company_id, deletion_state, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_stmts_owner_state_created ON local_statements (owner_id, deletion_state, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_stmts_file_hash ON local_statements (company_id, file_hash)",
+            "CREATE INDEX IF NOT EXISTS idx_sessions_user_active ON local_sessions (user_id, active)",
+            "CREATE INDEX IF NOT EXISTS idx_audit_created ON local_audit (created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_audit_company_created ON local_audit (company_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_ledger_company_created ON local_ledger (company_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_invoices_company_issued ON local_invoices (company_id, issued_at)",
+            "CREATE INDEX IF NOT EXISTS idx_analyses_company_created ON local_analyses (company_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_licenses_status_exp ON local_licenses (status, expires_at)",
+        ):
+            try:
+                db.execute(idx_sql)
+            except Exception:
+                continue
+
         _purge_expired_raw_data_in_db(db, days=RAW_RETENTION_DAYS)
 
 
@@ -540,6 +637,11 @@ class LicenseActionBody(BaseModel):
 
 class MfaVerifyBody(BaseModel):
     code: str
+
+
+class MfaDisableBody(BaseModel):
+    password: str = ""
+    code: Optional[str] = None
 
 
 class FileInspectBody(BaseModel):
@@ -759,8 +861,18 @@ def _load_statement(statement_id: str, user: dict, allow_admin: bool = True) -> 
 
 def _save_payload(statement_id: str, payload: dict) -> None:
     enc = encrypt_json_blob(payload, aad=f"stmt:{statement_id}")
+    sc = _extract_summary_cols(payload)
     with _connect() as db:
-        db.execute("UPDATE local_statements SET payload=? WHERE id=?", (enc, statement_id))
+        db.execute(
+            "UPDATE local_statements SET payload=?, ocr_engine=?, needs_review_count=?, is_analyzed=?, bank_name=?, "
+            "bank_profile_id=?, account_number_masked=?, statement_period=?, txn_count=?, updated_at=? WHERE id=?",
+            (
+                enc, sc["ocr_engine"], sc["needs_review_count"], sc["is_analyzed"], sc["bank_name"],
+                sc["bank_profile_id"], sc["account_number_masked"], sc["statement_period"],
+                sc["txn_count"], sc["updated_at"], statement_id,
+            ),
+        )
+    _pdf_cache_invalidate(statement_id)
 
 
 def _parse_utc_iso(ts: str | None) -> datetime | None:
@@ -1099,14 +1211,9 @@ def admin_health(user: dict = Depends(current_user)) -> dict:
     razorpay_configured = not RAZORPAY_KEY_SECRET.startswith("rzp_test_secret_demo")
     with _connect() as db:
         active_sessions = db.execute("SELECT COUNT(*) FROM local_sessions WHERE active=1").fetchone()[0]
-        needs_review_docs = 0
-        for r in db.execute("SELECT id, payload FROM local_statements WHERE deletion_state='active'").fetchall():
-            try:
-                p = decrypt_json_blob(r["payload"], aad=f"stmt:{r['id']}")
-                if p.get("extraction", {}).get("needs_review_count", 0) > 0:
-                    needs_review_docs += 1
-            except ValueError:
-                continue
+        needs_review_docs = db.execute(
+            "SELECT COUNT(*) FROM local_statements WHERE deletion_state='active' AND needs_review_count > 0"
+        ).fetchone()[0]
     return {
         "status": "healthy",
         "environment": os.getenv("APP_ENV", "development"),
@@ -1170,7 +1277,10 @@ def admin_reports_usage(user: dict = Depends(current_user)) -> dict:
                 "FROM local_companies c LEFT JOIN local_company_settings s ON s.company_id=c.id ORDER BY c.name"
             ).fetchall()
         ]
-        statements = db.execute("SELECT id,company_id,payload,billing_status,operation_cost_paise,tokens_used,estimated_cost_inr,deletion_state FROM local_statements").fetchall()
+        statements = db.execute(
+            "SELECT id,company_id,billing_status,operation_cost_paise,tokens_used,estimated_cost_inr,deletion_state,"
+            "ocr_engine,needs_review_count,is_analyzed FROM local_statements"
+        ).fetchall()
         invoices = db.execute("SELECT company_id,SUM(total_paise) AS billed_paise,COUNT(*) AS invoice_count FROM local_invoices GROUP BY company_id").fetchall()
         inv_map = {r["company_id"]: dict(r) for r in invoices}
 
@@ -1195,20 +1305,16 @@ def admin_reports_usage(user: dict = Depends(current_user)) -> dict:
     }
     ocr_engines: dict[str, int] = defaultdict(int)
     for s in statements:
-        try:
-            p = decrypt_json_blob(s["payload"], aad=f"stmt:{s['id']}")
-        except ValueError:
-            continue
-        engine = p.get("extraction", {}).get("ocr_engine", "unknown")
+        engine = s["ocr_engine"] or "unknown"
         ocr_engines[engine] += 1
         cid = s["company_id"]
         if cid in by_company:
             row = by_company[cid]
             if s["deletion_state"] == "active":
                 row["statements_active"] += 1
-            if p.get("analysis"):
+            if s["is_analyzed"]:
                 row["statements_analyzed"] += 1
-            if p.get("extraction", {}).get("needs_review_count", 0) > 0:
+            if (s["needs_review_count"] or 0) > 0:
                 row["needs_review_docs"] += 1
             if s["billing_status"] == "charged":
                 row["operations_billed"] += 1
@@ -1511,7 +1617,11 @@ def admin_mfa_setup(user: dict = Depends(current_user)) -> dict:
         db.execute("UPDATE local_users SET mfa_secret=?, last_totp_step=NULL WHERE id=?", (enc_secret, user["id"]))
         _audit(db, user, "admin.mfa_secret_generated", "user", user["id"])
     uri = f"otpauth://totp/BankIntel:{user['email']}?secret={secret}&issuer=BankIntel"
-    return {"secret": secret, "otpauth_uri": uri, "demo_current_code": _totp_code(secret)}
+    resp: dict[str, Any] = {"secret": secret, "otpauth_uri": uri}
+    # Never expose live TOTP verification code in production API responses
+    if os.getenv("APP_ENV", "development").strip().lower() != "production":
+        resp["demo_current_code"] = _totp_code(secret)
+    return resp
 
 
 @router.post("/admin/mfa/verify")
@@ -1530,11 +1640,22 @@ def admin_mfa_verify(body: MfaVerifyBody, user: dict = Depends(current_user)) ->
 
 
 @router.post("/admin/mfa/disable")
-def admin_mfa_disable(user: dict = Depends(current_user)) -> dict:
+def admin_mfa_disable(body: MfaDisableBody = MfaDisableBody(), user: dict = Depends(current_user)) -> dict:
     require_admin(user)
     with _connect() as db:
+        row = db.execute("SELECT password_hash, mfa_enabled, mfa_secret FROM local_users WHERE id=?", (user["id"],)).fetchone()
+        if not row:
+            raise HTTPException(404, "Admin user not found")
+        if not body.password or not _check_password(body.password, row["password_hash"]):
+            raise HTTPException(403, "Current password is required to disable MFA")
+        if row["mfa_enabled"] and row["mfa_secret"]:
+            if not body.code:
+                raise HTTPException(403, "Current 6-digit authenticator code is required to disable MFA")
+            mfa_secret = decrypt_text_secret(row["mfa_secret"], "mfa-secret-v1", f"mfa:{user['id']}")
+            if not _verify_totp(mfa_secret, body.code):
+                raise HTTPException(403, "Invalid 6-digit MFA code")
         db.execute("UPDATE local_users SET mfa_enabled=0, mfa_secret=NULL, last_totp_step=NULL WHERE id=?", (user["id"],))
-        _audit(db, user, "admin.mfa_disabled", "user", user["id"], reason="Admin requested MFA reset")
+        _audit(db, user, "admin.mfa_disabled", "user", user["id"], reason="Admin verified & requested MFA reset")
     return {"mfa_enabled": False}
 
 
@@ -1667,7 +1788,9 @@ def admin_list_files(
     with _connect() as db:
         rows = db.execute(
             "SELECT s.id,s.owner_id,s.filename,s.created_at,s.company_id,s.folder_name,s.file_hash,s.file_size_bytes,"
-            "s.billing_status,s.operation_cost_paise,s.deletion_state,s.payload, c.name AS company_name, u.email AS owner_email "
+            "s.billing_status,s.operation_cost_paise,s.deletion_state,s.bank_profile_id,s.bank_name,"
+            "s.account_number_masked,s.statement_period,s.txn_count,s.needs_review_count,s.is_analyzed,"
+            "c.name AS company_name, u.email AS owner_email "
             "FROM local_statements s "
             "LEFT JOIN local_companies c ON c.id=s.company_id "
             "LEFT JOIN local_users u ON u.id=s.owner_id "
@@ -1679,12 +1802,7 @@ def admin_list_files(
     for r in rows:
         if company_id and r["company_id"] != company_id:
             continue
-        try:
-            p = decrypt_json_blob(r["payload"], aad=f"stmt:{r['id']}")
-        except ValueError:
-            continue
-        meta = p.get("extraction", {}).get("bank_metadata", {})
-        if q and q not in r["filename"].lower() and q not in (meta.get("bank_name") or "").lower() and q not in (r["company_name"] or "").lower():
+        if q and q not in r["filename"].lower() and q not in (r["bank_name"] or "").lower() and q not in (r["company_name"] or "").lower():
             continue
         items.append(
             {
@@ -1696,13 +1814,13 @@ def admin_list_files(
                 "folder_name": r["folder_name"],
                 "created_at": r["created_at"],
                 "file_size_bytes": r["file_size_bytes"],
-                "bank_profile_id": p.get("extraction", {}).get("bank_profile_id"),
-                "bank_name": meta.get("bank_name"),
-                "account_number_masked": meta.get("account_number_masked"),
-                "statement_period": meta.get("statement_period"),
-                "transaction_count": len(p.get("extraction", {}).get("transactions", [])),
-                "needs_review_count": p.get("extraction", {}).get("needs_review_count", 0),
-                "analyzed": bool(p.get("analysis")),
+                "bank_profile_id": r["bank_profile_id"],
+                "bank_name": r["bank_name"],
+                "account_number_masked": r["account_number_masked"],
+                "statement_period": r["statement_period"],
+                "transaction_count": int(r["txn_count"] or 0),
+                "needs_review_count": int(r["needs_review_count"] or 0),
+                "analyzed": bool(r["is_analyzed"]),
                 "billing_status": r["billing_status"],
             }
         )
@@ -2171,20 +2289,32 @@ async def upload_statement(
         "duplicate_warning": duplicate_warning,
     }
     enc_payload = encrypt_json_blob(payload, aad=f"stmt:{sid}")
+    sc = _extract_summary_cols(payload)
+    now_iso = datetime.now(timezone.utc).isoformat()
     with _connect() as db:
         db.execute(
-            "INSERT INTO local_statements (id,owner_id,filename,created_at,payload,company_id,folder_name,file_hash,file_size_bytes) "
-            "VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO local_statements (id,owner_id,filename,created_at,payload,company_id,folder_name,file_hash,file_size_bytes,"
+            "ocr_engine,needs_review_count,is_analyzed,bank_name,bank_profile_id,account_number_masked,statement_period,txn_count,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 sid,
                 user["id"],
                 payload["filename"],
-                datetime.now(timezone.utc).isoformat(),
+                now_iso,
                 enc_payload,
                 user.get("company_id"),
                 (folder_name or "Root").strip() or "Root",
                 file_hash,
                 len(content),
+                sc["ocr_engine"],
+                sc["needs_review_count"],
+                sc["is_analyzed"],
+                sc["bank_name"],
+                sc["bank_profile_id"],
+                sc["account_number_masked"],
+                sc["statement_period"],
+                sc["txn_count"],
+                now_iso,
             ),
         )
     extraction_response = copy.deepcopy(payload["extraction"])
@@ -2552,20 +2682,31 @@ def get_multi_analysis(analysis_id: str, user: dict = Depends(current_user)) -> 
 
 
 @router.get("/analyses/{analysis_id}/report")
-def download_multi_analysis_report(analysis_id: str, format: str = "pdf", mode: str = "executive", user: dict = Depends(current_user)) -> Response:
+def download_multi_analysis_report(
+    analysis_id: str,
+    format: Literal["pdf", "xlsx"] = "pdf",
+    mode: Literal["executive", "credit", "forensic"] = "executive",
+    user: dict = Depends(current_user),
+) -> Response:
     with _connect() as db:
         row = db.execute("SELECT a.*,c.name AS company_name FROM local_analyses a JOIN local_companies c ON c.id=a.company_id WHERE a.id=?", (analysis_id,)).fetchone()
     if not row or (user["role"] != "admin" and row["company_id"] != user.get("company_id")):
         raise HTTPException(404, "Analysis not found")
+    if format == "xlsx":
+        payload = decrypt_json_blob(row["payload"], aad=f"analysis:{analysis_id}")
+        analysis = FinancialAnalysisResponse(**payload["analysis"])
+        transactions = [ExtractedTransaction(**item) for item in payload["transactions"]]
+        data = generate_analysis_xlsx(row["company_name"], analysis, transactions)
+        return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="bankintel-combined-report.xlsx"'})
+    cache_key = ("analysis", analysis_id, mode, str(row["created_at"]))
+    cached = _pdf_cache_get(cache_key)
+    if cached is not None:
+        return Response(cached, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="bankintel-combined-{mode}-report.pdf"'})
     payload = decrypt_json_blob(row["payload"], aad=f"analysis:{analysis_id}")
     analysis = FinancialAnalysisResponse(**payload["analysis"])
     transactions = [ExtractedTransaction(**item) for item in payload["transactions"]]
-    if format.lower() == "xlsx":
-        data = generate_analysis_xlsx(row["company_name"], analysis, transactions)
-        return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="bankintel-combined-report.xlsx"'})
-    if format.lower() != "pdf":
-        raise HTTPException(400, "Format must be pdf or xlsx")
     data = generate_analysis_pdf(row["company_name"], payload["document_names"], analysis, transactions, payload.get("ai_insight"), None, mode)
+    _pdf_cache_put(cache_key, data)
     return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="bankintel-combined-{mode}-report.pdf"'})
 
 
@@ -2576,26 +2717,45 @@ def list_reports(user: dict = Depends(current_user)) -> list[dict]:
 
 
 @router.get("/statements/{statement_id}/report")
-def download_report(statement_id: str, format: str = "pdf", mode: str = "executive", user: dict = Depends(current_user)) -> Response:
-    doc = _load_statement(statement_id, user)["payload"]
+def download_report(
+    statement_id: str,
+    format: Literal["pdf", "xlsx"] = "pdf",
+    mode: Literal["executive", "credit", "forensic"] = "executive",
+    user: dict = Depends(current_user),
+) -> Response:
+    rec = _load_statement(statement_id, user)
+    doc = rec["payload"]
     if not doc.get("analysis"):
         raise HTTPException(409, "Analyze this statement before downloading its report")
+    meta = BankProfileMetadata(**doc["extraction"]["bank_metadata"])
+    report_entity = meta.account_holder or user["name"]
+    if not meta.account_holder and rec.get("company_id"):
+        with _connect() as db:
+            comp_row = db.execute("SELECT name FROM local_companies WHERE id=?", (rec["company_id"],)).fetchone()
+            if comp_row and comp_row["name"]:
+                report_entity = comp_row["name"]
+    if format == "xlsx":
+        analysis = FinancialAnalysisResponse(**doc["analysis"])
+        txns = [ExtractedTransaction(**t) for t in doc.get("transactions", [])]
+        data = generate_analysis_xlsx(report_entity, analysis, txns)
+        return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="bankintel-report.xlsx"'})
+    cache_marker = str(rec.get("updated_at") or rec.get("created_at") or "")
+    cache_key = ("statement", statement_id, mode, cache_marker)
+    cached = _pdf_cache_get(cache_key)
+    if cached is not None:
+        return Response(cached, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="bankintel-{mode}-report.pdf"'})
     analysis = FinancialAnalysisResponse(**doc["analysis"])
     txns = [ExtractedTransaction(**t) for t in doc.get("transactions", [])]
-    if format.lower() == "xlsx":
-        data = generate_analysis_xlsx(user["name"], analysis, txns)
-        return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="bankintel-report.xlsx"'})
-    if format.lower() != "pdf":
-        raise HTTPException(400, "Format must be pdf or xlsx")
     data = generate_analysis_pdf(
-        user["name"],
+        report_entity,
         [doc["filename"]],
         analysis,
         txns,
         doc.get("ai_insight"),
-        BankProfileMetadata(**doc["extraction"]["bank_metadata"]),
+        meta,
         mode,
     )
+    _pdf_cache_put(cache_key, data)
     return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="bankintel-{mode}-report.pdf"'})
 
 
